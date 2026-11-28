@@ -22,6 +22,7 @@ from domain.services.geospatial.xee_grid import RasterGrid, grid_for_roi
 from domain.services.geospatial.pasture_biomass import (
     DRY_BIOMASS_FACTOR,
     _annual_biomass_image,
+    _grassland_mask,
     _latest_gpw_year,
     resolve_gpw_biomass_year,
 )
@@ -46,7 +47,12 @@ _LABEL_FONT_PATH = "assets/fonts/DejaVuSans-Bold.ttf"
 
 _HIGHVOLUME_URL = "https://earthengine-highvolume.googleapis.com"
 
-_BIOMASS_CACHE_VERSION = "v3"
+_T2G_UGPP_ASSET = "projects/global-pasture-watch/assets/ggpp-10m/v1-beta/nrt"
+
+_BIOMASS_CACHE_VERSION = "v4"
+
+_GPW_CACHE_VERSION = "v2"
+
 _BIOMASS_PALETTE = raster_render.BIOMASS_PALETTE
 
 try:
@@ -410,10 +416,10 @@ def _get_t2g_biomass_image(
     """
     Computes the accumulated dry biomass image (ton/ha) from UGPP productivity.
 
-    Uses the Time2Graze collection (10m UGPP) accumulated over the given period,
-    multiplied by the scale factor, LUEmax, the IPCC factor (C -> dry biomass) and
-    the ton/ha conversion factor, masked by `pasture_mask` or, by default, by Global
-    Pasture Watch grassland areas.
+    Uses the Global Pasture Watch near-real-time GPP collection (10m UGPP)
+    accumulated over the given period, multiplied by the scale factor, LUEmax, the
+    IPCC factor (C -> dry biomass) and the ton/ha conversion factor, masked by
+    `pasture_mask` or, by default, by Global Pasture Watch grassland areas.
 
     Args:
         roi (ee.Geometry): Region of interest (farm polygon).
@@ -433,25 +439,26 @@ def _get_t2g_biomass_image(
     # DRY_BIOMASS_FACTOR (LUEmax x fator carbono x conversão gC/m²->ton/ha) vem
     # de pasture_biomass.py — mesma constante usada na série histórica GPW, para
     # as duas fontes (T2G mensal e GPW anual) nunca divergirem silenciosamente.
-    UGPP_SCALE_FACTOR = 0.1
+    # O asset NRT do GPW armazena o uGPP como inteiro em centésimos de gC/m²/dia
+    # (os valores são ~10x os do antigo ugpp_prod_10m_v1, que usava fator 0.1).
+    UGPP_SCALE_FACTOR = 0.01
 
     start_date = ee.Date.fromYMD(start_year, start_month, start_day)
     end_date = ee.Date.fromYMD(end_year, end_month, end_day)
 
     n_days = ee.Number(end_date.difference(start_date, 'day'))
 
-    ugpp = ee.ImageCollection("projects/wri-lcl-time2graze/assets/ugpp_prod_10m_v1").filter(ee.Filter.date('2025-07-03', '2025-07-04').Not())
+    ugpp = ee.ImageCollection(_T2G_UGPP_ASSET)
     ugpp_col = ugpp.filterBounds(roi).filterDate(start_date, end_date)
 
-    # Máscara de pastagem no mesmo ano do período de biomassa pedido (não mais fixa em 2024) —
-    # limitada ao último ano publicado pelo GPW, já que o asset não cobre anos futuros.
+    # Máscara de pastagem do ano pedido. O mapa de pastagem pode ficar atrás do GPP
+    # (ex.: GPP já tem 2025, pastagem só até 2024), então `_grassland_mask` usa o
+    # ano publicado mais recente até o pedido em vez de filtrar exatamente o ano.
     if apply_mask:
         if pasture_mask is not None:
             grassland_mask = pasture_mask.gte(1)
         else:
-            mask_year = min(start_year, _latest_gpw_year())
-            grassland_asset = ee.ImageCollection("projects/global-pasture-watch/assets/ggc-30m/v1-1/grassland_c")
-            grassland_mask = grassland_asset.filterBounds(roi).filterDate(f'{mask_year}-01-01', f'{mask_year + 1}-01-01').first().gte(1)
+            grassland_mask = _grassland_mask(roi, start_year)
 
     if ugpp_col.size().eq(0).getInfo():
         log_warning(
@@ -690,7 +697,7 @@ def retrieve_gpw_biomass_image(
             f"usando o ano mais recente disponível ({gpw_year})"
         )
 
-    key = raster_layers.layer_cache_key([gpw_year], grid, "v1")
+    key = raster_layers.layer_cache_key([gpw_year], grid, _GPW_CACHE_VERSION)
     values, grid = raster_layers.get_layer_array(
         roi=roi,
         feature_key=feature_key,
@@ -1069,14 +1076,14 @@ def get_biomass(
 ) -> BiomassStats:
     """
     Computes pasture dry biomass accumulated in the reference month itself,
-    using the Time2Graze collection (10m UGPP).
+    using the Global Pasture Watch near-real-time GPP collection (10m UGPP).
 
     When ``feature_key`` is given, the biomass and pasture mask are read from
     the zarr cache and the total is computed locally. Otherwise the legacy
     server-side path is kept.
 
-    When there is no UGPP data for the period/region, falls back to the MapBiomas
-    asset (2024 annual biomass, 0.09 scale, value accumulated over the year).
+    When there is no UGPP data for the period/region, falls back to the Global
+    Pasture Watch annual GPP collection (value accumulated over the year).
 
     Args:
         roi (ee.Geometry): Region of interest (farm polygon).
@@ -1121,7 +1128,7 @@ def get_biomass(
 
         # GPW fallback also read from the raster cache.
         gpw_year = _latest_gpw_year()
-        key = raster_layers.layer_cache_key([gpw_year], grid, "v1")
+        key = raster_layers.layer_cache_key([gpw_year], grid, _GPW_CACHE_VERSION)
         values, grid = raster_layers.get_layer_array(
             roi=roi,
             feature_key=feature_key,

@@ -129,14 +129,16 @@ def _annual_biomass_image(roi: ee.Geometry, year: int) -> ee.Image:
     """
     Biomassa seca de pastagem (t/ha) de um ano, mascarada para pixels de pastagem.
 
-    Fonte: Global Pasture Watch (`ugpp_m` já calibrado + `grassland_c` como máscara),
-    convertido com o mesmo fator (LUE=0.5 x IPCC=2.7 x 0.01) usado no restante do app.
+    Fonte: Global Pasture Watch (`ugpp_m`, banda `gc_m2` em gC/m²/ano, + `grassland_c`
+    como máscara), convertido com o mesmo fator (LUE=0.5 x IPCC=2.7 x 0.01) usado no
+    restante do app.
     """
     grassland_mask = _grassland_mask(roi, year)
 
     return (ee.ImageCollection(_GPW_UGPP_ASSET)
         .filterDate(f"{year}-01-01", f"{year + 1}-01-01")
         .first()
+        .select("gc_m2")
         .multiply(DRY_BIOMASS_FACTOR)
         .updateMask(grassland_mask)
         .clip(roi)
