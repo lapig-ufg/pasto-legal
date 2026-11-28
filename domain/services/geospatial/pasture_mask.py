@@ -30,9 +30,10 @@ from domain.services.geospatial.pasture_classification import (
     _CACHE_VERSION,
     _classify_cached,
     _static_pasture_image,
+    resolve_pasture_years,
 )
 
-_MASK_CACHE_VERSION = "v2"
+_MASK_CACHE_VERSION = "v3"
 
 
 def _cached_pasture_array(
@@ -100,8 +101,9 @@ def get_pasture_mask_array(
     on-the-fly classification is unavailable, falls back to the static
     MapBiomas pasture map instead of returning an all-ones mask.
     """
-    train_year = train_year or latest_classification_year()
-    pred_year = pred_year or (train_year + 1)
+    train_year, pred_year = resolve_pasture_years(
+        pred_year=pred_year, train_year=train_year
+    )
     grid = grid or grid_for_roi(roi, scale=10)
 
     # Existing classification cache (keys before/after the grid hash was added).

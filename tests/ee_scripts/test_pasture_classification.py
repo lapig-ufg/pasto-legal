@@ -15,10 +15,10 @@ from pathlib import Path
 import ee
 import pytest
 
-from domain.services.geospatial.mapbiomas import latest_classification_year
 from domain.services.geospatial.pasture_classification import (
     _CACHE_VERSION,
     classify_pasture,
+    latest_on_the_fly_pred_year,
 )
 from domain.services.geospatial.pasture_cache import _cache_paths
 
@@ -58,7 +58,7 @@ def test_classify_pasture_produces_plausible_result(index):
 
 def test_classify_pasture_uses_cache_on_second_call():
     prop = _load_test_properties()[1]
-    pred_year = latest_classification_year() + 1
+    pred_year = latest_on_the_fly_pred_year()
 
     zarr_path, png_path, _marker_path = _cache_paths(prop["car_code"], f"{pred_year}_{_CACHE_VERSION}")
     if Path(zarr_path).exists():

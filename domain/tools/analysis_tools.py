@@ -27,7 +27,10 @@ from domain.services.geospatial.gee import (
     query_topographic_stats,
     )
 from domain.services.geospatial.land_use import get_land_use_land_cover
-from domain.services.geospatial.pasture_classification import analyze_pasture_classification
+from domain.services.geospatial.pasture_classification import (
+    PastureYearUnavailableError,
+    analyze_pasture_classification,
+)
 from domain.services.geospatial.pasture_biomass import estimate_pasture_biomass_history
 from domain.services.geospatial.pasture_age import analyze_pasture_age
 from domain.services.geospatial.pasture_vigor import analyze_pasture_vigor
@@ -395,19 +398,23 @@ def generate_biomass_video(
 
 
 @tool(tool_hooks=[_require_registered_property])
-def generate_pasture_classification_image(run_context: RunContext, feature_id: str) -> ToolResult:
+def generate_pasture_classification_image(
+    run_context: RunContext, feature_id: str, year: int | None = None
+) -> ToolResult:
     """
     Gera o mapa de classificação de pastagem (pasto x não-pasto) da propriedade
-    rural para o ano mais recente disponível. Usa a classificação mais atual e,
-    quando ela não pode ser calculada, o mapeamento oficial do MapBiomas.
+    rural para o ano pedido ou, por padrão, para o ano mais recente disponível.
+    Usa a classificação mais atual e, quando ela não pode ser calculada, o
+    mapeamento oficial do MapBiomas.
 
     params:
         feature_id (str): Identificador (id) da feição registrada.
+        year (int, optional): Ano desejado (até 2025). Se omitido, usa o ano mais recente disponível.
 
     Return:
         ToolResult: Mapa em PNG (verde = pastagem) e a área de pastagem em hectares.
     """
-    log_debug(f"generate_pasture_classification_image: feature_id={feature_id}")
+    log_debug(f"generate_pasture_classification_image: feature_id={feature_id}, year={year}")
     try:
         selected_property = resolve_feature(run_context, feature_id)
         if selected_property is None:
@@ -416,7 +423,7 @@ def generate_pasture_classification_image(run_context: RunContext, feature_id: s
 
         roi = ee.Geometry.MultiPolygon(selected_property.get_coords())
         result = analyze_pasture_classification(
-            roi=roi, car_code=_cache_key_for(selected_property)
+            roi=roi, car_code=_cache_key_for(selected_property), year=year
         )
 
         buffer = BytesIO()
@@ -439,6 +446,9 @@ def generate_pasture_classification_image(run_context: RunContext, feature_id: s
             images=[Image(content=buffer.getvalue())]
         )
 
+    except PastureYearUnavailableError as e:
+        log_warning(f"generate_pasture_classification_image: {e}")
+        return ToolResult(content=str(e))
     except Exception as e:
         log_error(f"generate_pasture_classification_image: {e}")
         return ToolResult(content=_unexpected_error(e))

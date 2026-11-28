@@ -22,14 +22,16 @@ from domain.services.geospatial.mapbiomas import (
     VIGOR_ASSET_BASE_YEAR,
     VIGOR_CLASSES,
     latest_asset_year,
-    latest_classification_year,
 )
 from domain.services.geospatial.pasture_cache import (
     dataset_exists,
     load_dataset,
     save_cache,
 )
-from domain.services.geospatial.pasture_classification import _classify_cached
+from domain.services.geospatial.pasture_classification import (
+    _classify_cached,
+    resolve_pasture_years,
+)
 from domain.services.geospatial.xee_grid import (
     _native_crs,
     _utm_grid,
@@ -51,7 +53,7 @@ _MIN_PIXELS_PER_CLASS = 30
 
 # Bump sempre que a lógica de cálculo/calibração mudar — invalida cache antigo
 # incompatível com o novo formato/semântica em vez de servir resultado stale.
-_CACHE_VERSION = "v2"
+_CACHE_VERSION = "v3"
 
 # Limiares fixos de amplitude (NDVI) usados só quando a calibração por propriedade
 # não é confiável (poucos pixels por classe ou propriedade sem as 3 classes do
@@ -371,16 +373,17 @@ def estimate_pasture_vigor(roi: ee.Geometry, car_code: str, pred_year: int = Non
     Args:
         roi (ee.Geometry): Geometria do imóvel (MultiPolygon).
         car_code (str): Código(s) CAR do imóvel — usado como chave de cache.
-        pred_year (int, optional): Ano alvo do vigor. Default: train_year + 1.
-        train_year (int, optional): Ano-base (calibração). Default: ano mais recente disponível no MapBiomas.
+        pred_year (int, optional): Ano alvo do vigor. Default: ano mais recente disponível (2025).
+        train_year (int, optional): Ano-base (calibração). Default: pred_year - 1.
 
     Returns:
         VigorAnalysis: stats, map image, reference years, cache status and
         calibration metadata.
     """
     try:
-        train_year = train_year or latest_classification_year()
-        pred_year = pred_year or (train_year + 1)
+        train_year, pred_year = resolve_pasture_years(
+            pred_year=pred_year, train_year=train_year
+        )
         cache_key = f"{pred_year}_{_CACHE_VERSION}"
 
         if dataset_exists(car_code, cache_key, kind="vigor"):

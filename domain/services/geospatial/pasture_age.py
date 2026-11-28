@@ -21,14 +21,16 @@ from domain.services.geospatial.mapbiomas import (
     PASTURE_CLASS,
     CLASSIFICATION_ASSET,
     latest_asset_year,
-    latest_classification_year,
 )
 from domain.services.geospatial.pasture_cache import (
     dataset_exists,
     load_dataset,
     save_cache,
 )
-from domain.services.geospatial.pasture_classification import _classify_cached
+from domain.services.geospatial.pasture_classification import (
+    _classify_cached,
+    resolve_pasture_years,
+)
 from domain.services.geospatial.xee_grid import (
     _native_crs,
     _utm_grid,
@@ -42,7 +44,7 @@ _SCALE = 10
 
 # Bump sempre que a lógica de cálculo mudar — invalida cache antigo incompatível
 # com o novo formato/semântica em vez de servir resultado stale.
-_CACHE_VERSION = "v3"
+_CACHE_VERSION = "v4"
 
 _AGE_PALETTE = ["#ffffcc", "#a1dab4", "#41b6c4", "#2c7fb8", "#253494"]
 
@@ -237,15 +239,16 @@ def estimate_pasture_age(roi: ee.Geometry, car_code: str, pred_year: int = None,
     Args:
         roi (ee.Geometry): Geometria do imóvel (MultiPolygon).
         car_code (str): Código(s) CAR do imóvel — usado como chave de cache.
-        pred_year (int, optional): Ano alvo da idade. Default: train_year + 1.
-        train_year (int, optional): Ano-base do MapBiomas. Default: ano mais recente disponível.
+        pred_year (int, optional): Ano alvo da idade. Default: ano mais recente disponível (2025).
+        train_year (int, optional): Ano-base das amostras de probabilidade. Default: pred_year - 1.
 
     Returns:
         AgeAnalysis: stats, map image, reference years and cache status.
     """
     try:
-        train_year = train_year or latest_classification_year()
-        pred_year = pred_year or (train_year + 1)
+        train_year, pred_year = resolve_pasture_years(
+            pred_year=pred_year, train_year=train_year
+        )
         cache_key = f"{pred_year}_{_CACHE_VERSION}"
 
         if dataset_exists(car_code, cache_key, kind="age"):

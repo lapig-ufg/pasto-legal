@@ -11,12 +11,28 @@ from typing import Dict
 import ee
 
 
-# 10m Collection 3 integration — used as the label source for the on-the-fly
-# classification and as its static fallback.
+# 10m Collection 3 integration — used as the static fallback for the on-the-fly
+# classification.
 CLASSIFICATION_ASSET = (
     "projects/mapbiomas-public/assets/brazil/lulc_10m/collection3/"
     "mapbiomas_10m_collection3_integration_v1"
 )
+
+# Filtered pasture-probability assets used as the label source for the
+# on-the-fly samples. Each year is a single-band (`b1`, 0-255) image:
+# >= 50 is pasture, < 20 is not-pasture, and 20-49 is ambiguous (masked out).
+PROB_FILTERED_COL10_ASSET = (
+    "projects/ee-vieiramesquita-mapbiomas/assets/COL10_PROB_FILTERED"
+)
+PROB_FILTERED_COL11_ASSET = (
+    "projects/ee-vieiramesquita-mapbiomas/assets/COL11_PROB_FILTERED"
+)
+PROB_FILTERED_SPLIT_YEAR = 2021
+PASTURE_PROBABILITY_MIN = 50
+NOT_PASTURE_PROBABILITY_MAX = 20
+
+_COL10_PROB_FILTERED_YEARS = range(2014, PROB_FILTERED_SPLIT_YEAR + 1)
+_COL11_PROB_FILTERED_YEARS = range(PROB_FILTERED_SPLIT_YEAR + 1, 2026)
 
 # 30m Collection 10 assets.
 AGE_ASSET = (
@@ -103,6 +119,38 @@ def latest_asset_year(asset_id: str, base_year: int = 2000) -> int:
     """
     band_count = ee.Image(asset_id).bandNames().size().getInfo()
     return base_year + band_count - 1
+
+
+def latest_sample_probability_year() -> int:
+    """Most recent year available in the filtered probability assets."""
+    return max(_COL11_PROB_FILTERED_YEARS)
+
+
+def sample_probability_asset(train_year: int) -> str:
+    """Asset ID of the filtered pasture-probability image for a training year.
+
+    COL10 covers 2014-2021 and COL11 covers 2022-2025. The training year is the
+    prediction year minus one, so a 2022 map is still sampled from COL10 (2021).
+    """
+    year = int(train_year)
+    if year <= PROB_FILTERED_SPLIT_YEAR:
+        if year not in _COL10_PROB_FILTERED_YEARS:
+            raise ValueError(
+                f"Probability samples for {year} are not available; "
+                f"COL10 covers {min(_COL10_PROB_FILTERED_YEARS)}-"
+                f"{max(_COL10_PROB_FILTERED_YEARS)}."
+            )
+        base_asset = PROB_FILTERED_COL10_ASSET
+    else:
+        if year not in _COL11_PROB_FILTERED_YEARS:
+            raise ValueError(
+                f"Probability samples for {year} are not available; "
+                f"COL11 covers {min(_COL11_PROB_FILTERED_YEARS)}-"
+                f"{max(_COL11_PROB_FILTERED_YEARS)}."
+            )
+        base_asset = PROB_FILTERED_COL11_ASSET
+
+    return f"{base_asset}/Y{year}"
 
 
 def latest_classification_year() -> int:

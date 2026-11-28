@@ -15,8 +15,12 @@ from domain.services.geospatial import raster_layers, raster_render
 from domain.services.geospatial.gee import _FEATURE_BUFFER, _IMAGE_DIMENSION
 from domain.services.geospatial.mapbiomas import (
     CLASSIFICATION_ASSET,
+    NOT_PASTURE_PROBABILITY_MAX,
     PASTURE_CLASS,
+    PASTURE_PROBABILITY_MIN,
     latest_classification_year,
+    latest_sample_probability_year,
+    sample_probability_asset,
 )
 from domain.services.geospatial.pasture_cache import (
     dataset_exists,
@@ -34,6 +38,10 @@ from domain.services.geospatial.xee_grid import (
 
 _EMBEDDING_ASSET = "GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL"
 
+# AlphaEarth annual embeddings are only published for 2017-2025.
+_EMBEDDING_FIRST_YEAR = 2017
+_EMBEDDING_LAST_YEAR = 2025
+
 _SAMPLE_BUFFER_DISTANCE = 3000
 
 _NUM_POINTS_PASTURE = 600
@@ -47,7 +55,50 @@ _MASK_VALUE = -32768
 
 # Bump sempre que a lógica de amostragem/treino/classificação mudar — invalida
 # cache antigo em vez de servir resultado stale de uma versão anterior do algoritmo.
-_CACHE_VERSION = "v2"
+_CACHE_VERSION = "v3"
+
+
+class PastureYearUnavailableError(ValueError):
+    """Requested pasture-map year is outside the on-the-fly data availability."""
+
+
+def latest_on_the_fly_pred_year() -> int:
+    """Newest prediction year with both embedding and probability samples."""
+    return min(latest_sample_probability_year(), _EMBEDDING_LAST_YEAR)
+
+
+def resolve_pasture_years(
+    pred_year: Optional[int] = None, train_year: Optional[int] = None
+) -> Tuple[int, int]:
+    """Resolve the (train_year, pred_year) pair used by the on-the-fly layers.
+
+    ``pred_year`` defaults to the newest year available (2025) and
+    ``train_year`` is always ``pred_year - 1`` unless explicitly provided.
+    Requests above the available AlphaEarth series raise a dedicated error so
+    callers can tell the user the year is unavailable instead of silently
+    falling back to a different year.
+    """
+    latest_pred_year = latest_on_the_fly_pred_year()
+    resolved_pred_year = int(pred_year) if pred_year is not None else latest_pred_year
+
+    if resolved_pred_year > latest_pred_year:
+        raise PastureYearUnavailableError(
+            f"Mapa de pastagem para {resolved_pred_year} indisponível: a série "
+            f"AlphaEarth vai até {latest_pred_year}. O ano mais recente "
+            f"disponível é {latest_pred_year}."
+        )
+
+    resolved_train_year = (
+        int(train_year) if train_year is not None else resolved_pred_year - 1
+    )
+
+    if not (_EMBEDDING_FIRST_YEAR <= resolved_train_year <= _EMBEDDING_LAST_YEAR):
+        raise PastureYearUnavailableError(
+            f"Ano de treino {resolved_train_year} indisponível: a série AlphaEarth "
+            f"cobre {_EMBEDDING_FIRST_YEAR}-{_EMBEDDING_LAST_YEAR}."
+        )
+
+    return resolved_train_year, resolved_pred_year
 
 
 def _embedding(roi: ee.Geometry, year: int) -> ee.Image:
@@ -62,36 +113,51 @@ def _embedding(roi: ee.Geometry, year: int) -> ee.Image:
         ee.Image: First annual image from the GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL
         asset intersecting the roi, without resampling or scaling.
     """
-    return (
+    if year < _EMBEDDING_FIRST_YEAR or year > _EMBEDDING_LAST_YEAR:
+        raise PastureYearUnavailableError(
+            f"Satellite Embedding {year} indisponível: a série AlphaEarth cobre "
+            f"{_EMBEDDING_FIRST_YEAR}-{_EMBEDDING_LAST_YEAR}."
+        )
+
+    collection = (
         ee.ImageCollection(_EMBEDDING_ASSET)
         .filterBounds(roi)
         .filterDate(f"{year}-01-01", f"{year + 1}-01-01")
-        .first()
     )
+    if collection.size().getInfo() == 0:
+        raise ValueError(
+            f"Satellite Embedding {year} not yet available for this property."
+        )
+    return collection.first()
 
 
 def _samples(roi: ee.Geometry, train_year: int) -> Tuple[ee.FeatureCollection, ee.List]:
     """
-    Sample pasture/not-pasture points using MapBiomas as the label + the training-year embedding.
+    Sample pasture/not-pasture points using the filtered probability asset + the
+    training-year embedding.
 
-    Sampling is stratified and balanced per class: `_NUM_POINTS_PASTURE` points
-    for pasture (class 1) and `_NUM_POINTS_NOT_PASTURE` for not-pasture (class 0),
-    within a `_SAMPLE_BUFFER_DISTANCE` m buffer around the property. `numPoints=0`
+    The probability image is labelled as pasture where ``>= 50`` and as
+    not-pasture where ``< 20``; the ambiguous 20-49 range is masked out so it
+    contributes no samples. Sampling is stratified and balanced per class:
+    `_NUM_POINTS_PASTURE` points for pasture (class 1) and
+    `_NUM_POINTS_NOT_PASTURE` for not-pasture (class 0), within a
+    `_SAMPLE_BUFFER_DISTANCE` m buffer around the property. `numPoints=0`
     prevents classes outside `classValues` from producing any samples.
 
     Args:
         roi (ee.Geometry): Property geometry.
-        train_year (int): Training year (MapBiomas + embedding).
+        train_year (int): Training year (probability samples + embedding).
 
     Returns:
         Tuple[ee.FeatureCollection, ee.List]: FeatureCollection with the samples
         ("pasto" band + embedding bands) and the list of embedding band names.
     """
+    probability = ee.Image(sample_probability_asset(train_year)).select("b1")
+    is_pasture = probability.gte(PASTURE_PROBABILITY_MIN)
+    is_not_pasture = probability.lt(NOT_PASTURE_PROBABILITY_MAX)
     label = (
-        ee.Image(CLASSIFICATION_ASSET)
-        .select(f"classification_{train_year}")
-        .eq(PASTURE_CLASS)
-        .rename("pasto")
+        is_pasture.rename("pasto")
+        .updateMask(is_pasture.Or(is_not_pasture))
     )
     embedding = _embedding(roi=roi, year=train_year)
     feature_collection = label.addBands(embedding).stratifiedSample(
@@ -158,7 +224,7 @@ def _classify(roi: ee.Geometry, train_year: int, pred_year: int) -> Tuple[ee.Ima
 
     Args:
         roi (ee.Geometry): Property geometry.
-        train_year (int): Training year (MapBiomas samples + embedding).
+        train_year (int): Training year (probability samples + embedding).
         pred_year (int): Target year for classification.
 
     Returns:
@@ -166,8 +232,6 @@ def _classify(roi: ee.Geometry, train_year: int, pred_year: int) -> Tuple[ee.Ima
         embedding image used for it — reused elsewhere as the CRS/grid reference).
     """
     embedding_check = _embedding(roi=roi, year=pred_year)
-    if embedding_check.getInfo() is None:
-        raise ValueError(f"Satellite Embedding {pred_year} not yet available for this property.")
 
     fc, bandnames = _samples(roi=roi, train_year=train_year)
     classifier = ee.Classifier.smileRandomForest(_RF_TREES).train(fc, "pasto", bandnames)
@@ -221,25 +285,29 @@ def classify_pasture(roi: ee.Geometry, car_code: str, pred_year: int = None, tra
     Classify pasture/not-pasture for the most recent available year and map the property.
 
     The classification runs entirely on GEE (server-side, `smileRandomForest`,
-    trained with MapBiomas samples + Satellite Embedding for the training year)
-    and predicts over the embedding of the following year. Xee only downloads
-    the resulting raster (a single binary band) into a zarr + png cache
-    (`pasture_cache_storage`: local `tmp/` in `development`, S3 bucket in
-    `production`/`stagging`) — subsequent calls for the same property/year read
-    the cache and do not touch GEE.
+    trained with the filtered pasture-probability asset + Satellite Embedding for
+    the training year) and predicts over the embedding of the following year.
+    Xee only downloads the resulting raster (a single binary band) into a zarr +
+    png cache (`pasture_cache_storage`: local `tmp/` in `development`, S3 bucket
+    in `production`/`stagging`) — subsequent calls for the same property/year
+    read the cache and do not touch GEE.
 
     Args:
         roi (ee.Geometry): Property geometry (MultiPolygon).
         car_code (str): CAR code(s) of the property — used as the cache key.
-        pred_year (int, optional): Target year for classification. Defaults to train_year + 1.
-        train_year (int, optional): Training year (MapBiomas samples + embedding). Defaults to the most recent year available in MapBiomas.
+        pred_year (int, optional): Target year for classification. Defaults to the
+            newest year available in AlphaEarth (2025).
+        train_year (int, optional): Training year (probability samples + embedding).
+            Defaults to ``pred_year - 1``.
 
     Returns:
         ClassificationAnalysis: area, map image, reference years and cache status.
     """
+    train_year, pred_year = resolve_pasture_years(
+        pred_year=pred_year, train_year=train_year
+    )
+
     try:
-        train_year = train_year or latest_classification_year()
-        pred_year = pred_year or (train_year + 1)
         cache_key = f"{pred_year}_{_CACHE_VERSION}"
 
         if dataset_exists(car_code, cache_key, kind="pasture"):
@@ -367,6 +435,8 @@ def analyze_pasture_classification(roi: ee.Geometry, car_code: str, year: int = 
     """Resolve the best available pasture classification (on-the-fly → MapBiomas)."""
     try:
         return classify_pasture(roi=roi, car_code=car_code, pred_year=year)
+    except PastureYearUnavailableError:
+        raise
     except Exception as error:
         log_warning(
             f"[{car_code}] classificação estimada indisponível ({error}); "
@@ -382,8 +452,10 @@ def get_pasture_mask_image(roi: ee.Geometry, pred_year: int = None, train_year: 
     on-the-fly classification is unavailable.
     """
     try:
-        train_year = train_year or latest_classification_year()
-        classified, _ = _classify(roi=roi, train_year=train_year, pred_year=pred_year or (train_year + 1))
+        train_year, pred_year = resolve_pasture_years(
+            pred_year=pred_year, train_year=train_year
+        )
+        classified, _ = _classify(roi=roi, train_year=train_year, pred_year=pred_year)
         return classified.gte(1)
     except Exception as error:
         log_warning(f"pasture mask image: classificação indisponível ({error}); usando MapBiomas")
