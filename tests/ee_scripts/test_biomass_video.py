@@ -73,22 +73,26 @@ def test_iterate_months_accepts_start_at_min_year():
     assert months == [(2025, 1)]
 
 
-# --- _iterate_reference_months: clamp do fim no mês atual ---
-def test_iterate_months_clamps_end_to_current_month():
+# --- _iterate_reference_months: clamp do fim no último mês completo ---
+def test_iterate_months_clamps_end_to_last_complete_month():
     today = datetime.date.today()
+    expected_end = (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
     months, start, end = _iterate_reference_months(2025, 1, today.year + 1, 5)
 
-    assert end == (today.year, today.month)
-    assert months[-1] == (today.year, today.month)
+    assert end == expected_end
+    assert months[-1] == expected_end
     assert start == (2025, 1)
 
 
-def test_iterate_months_keeps_end_within_current_month():
+def test_iterate_months_keeps_end_within_last_complete_month():
     today = datetime.date.today()
     past_year = BIOMASS_VIDEO_MIN_YEAR if today.year > BIOMASS_VIDEO_MIN_YEAR else today.year
     _, _, end = _iterate_reference_months(past_year, 1, today.year, max(1, today.month - 1))
     assert end[0] == today.year or end[0] == past_year
     assert end[1] <= today.month
+    assert (end[0], end[1]) <= (
+        (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
+    )
 
 
 # --- _iterate_reference_months: erros ---

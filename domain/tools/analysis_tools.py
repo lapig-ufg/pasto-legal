@@ -25,6 +25,7 @@ from domain.services.geospatial.gee import (
     retrieve_feature_soil_texture_image,
     get_soil_texture_stats,
     query_topographic_stats,
+    _latest_complete_reference_month,
     )
 from domain.services.geospatial.land_use import get_land_use_land_cover
 from domain.services.geospatial.pasture_classification import (
@@ -103,18 +104,20 @@ def generate_biomass_image(
     """
     Gera um mapa temático da biomassa (matéria seca) sobre os limites da propriedade rural.
 
-    Por padrão usa o mês/ano atual. Se um mês/ano for informado e não houver imagem
-    de biomassa mensal (T2G) para esse período, tenta até três meses anteriores
-    (4 meses no total). Se ainda assim não houver dados mensais, usa o mapa
+    Por padrão usa o último mês completo. Se um mês/ano for informado e não houver
+    imagem de biomassa mensal (T2G) para esse período, tenta até dois meses anteriores
+    (3 meses no total). Se ainda assim não houver dados mensais, usa o mapa
     anual do Global Pasture Watch (GPW) do ano solicitado ou, quando esse ano não
     estiver disponível no GPW, o ano mais recente publicado.
 
-    A data solicitada não pode estar no futuro.
+    A data solicitada não pode estar no futuro. O mês corrente ainda está em
+    coleta, então não é usado para biomassa: a geração começa no último mês
+    completo e pode recuar até dois meses adicionais.
 
     params:
         feature_id (str): Identificador (id) da feição registrada.
-        month (int, optional): Mês de referência (1 a 12). Padrão: mês atual.
-        year (int, optional): Ano de referência. Padrão: ano atual.
+        month (int, optional): Mês de referência (1 a 12). Padrão: mês anterior completo.
+        year (int, optional): Ano de referência. Padrão: ano do último mês completo.
 
     Return:
         ToolResult: Mapa renderizado em formato PNG.
@@ -127,8 +130,11 @@ def generate_biomass_image(
             return ToolResult(content=_feature_not_found(feature_id))
 
         today = datetime.date.today()
-        requested_month = month if month is not None else today.month
-        requested_year = year if year is not None else today.year
+        if month is None and year is None:
+            requested_year, requested_month = _latest_complete_reference_month(today)
+        else:
+            requested_month = month if month is not None else today.month
+            requested_year = year if year is not None else today.year
 
         if not 1 <= requested_month <= 12:
             log_warning(f"generate_biomass_image: mês inválido ({requested_month})")
@@ -312,8 +318,8 @@ def generate_biomass_video(
     esquerdo o mês de acumulação do frame.
 
     Limitações: dados disponíveis a partir de 2025; o período final é limitado ao
-    mês atual. Meses sem dados do satélite (UGPP) são omitidos; se houver menos de
-    dois meses com dados, o vídeo não é gerado.
+    último mês completo. Meses sem dados do satélite (UGPP) são omitidos; se houver
+    menos de dois meses com dados, o vídeo não é gerado.
 
     A geração consulta o satélite para cada mês do intervalo e pode levar dezenas
     de segundos. Use apenas quando o usuário pedir explicitamente um vídeo,
@@ -323,8 +329,8 @@ def generate_biomass_video(
         feature_id (str): Identificador (id) da feição registrada.
         start_year (int): Ano inicial do vídeo (mínimo 2025).
         start_month (int): Mês inicial (1 a 12).
-        end_year (int): Ano final (limitado ao mês atual).
-        end_month (int): Mês final (1 a 12, limitado ao mês atual).
+        end_year (int): Ano final (limitado ao último mês completo).
+        end_month (int): Mês final (1 a 12, limitado ao último mês completo).
 
     Return:
         ToolResult: Vídeo MP4 da evolução mensal da biomassa.
@@ -356,7 +362,7 @@ def generate_biomass_video(
                     f"para gerar o vídeo no período de {start_month}/{start_year} a "
                     f"{end_month}/{end_year}. Informe que a série T2G pode não cobrir "
                     "a região ou o período solicitado e sugira um período mais recente "
-                    "ou um mapa de biomassa do mês atual."
+                    "ou um mapa de biomassa do último mês completo."
                 )
             )
 
@@ -606,7 +612,7 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
     com os mapas e gráficos correspondentes, pronto para compartilhar com agrônomos ou
     parceiros.
 
-    IMPORTANTE: a biomassa é calculada para o mês/ano atual; idade e uso do
+    IMPORTANTE: a biomassa é calculada para o último mês completo; idade e uso do
     solo (LULC) refletem o ano mais recente disponível no MapBiomas (2024). Avise o
     usuário sobre essa defasagem ao entregar o boletim.
 

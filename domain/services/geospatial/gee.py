@@ -49,7 +49,7 @@ _HIGHVOLUME_URL = "https://earthengine-highvolume.googleapis.com"
 
 _T2G_UGPP_ASSET = "projects/global-pasture-watch/assets/ggpp-10m/v1-beta/nrt"
 
-_BIOMASS_CACHE_VERSION = "v4"
+_BIOMASS_CACHE_VERSION = "v5"
 
 _GPW_CACHE_VERSION = "v2"
 
@@ -382,21 +382,43 @@ def _previous_reference_month(year: int, month: int) -> tuple[int, int]:
     return (year - 1, 12) if month == 1 else (year, month - 1)
 
 
+def _latest_complete_reference_month(
+    reference_date: Optional[datetime.date] = None,
+) -> tuple[int, int]:
+    """Último mês de referência já encerrado (mês anterior ao atual).
+
+    O mês corrente ainda está em coleta, então seus dados de UGPP/T2G não são
+    finais. Toda consulta mensal deve começar no último mês completo.
+    """
+    reference_date = reference_date or datetime.date.today()
+    return _previous_reference_month(reference_date.year, reference_date.month)
+
+
 def _reference_month_candidates(
-    year: int, month: int, max_fallbacks: int = 2
+    year: int,
+    month: int,
+    max_fallbacks: int = 2,
+    reference_date: Optional[datetime.date] = None,
 ) -> list[tuple[int, int]]:
     """
     Lista os meses de referência a tentar, do pedido até os anteriores.
+
+    Pedidos para o mês corrente (ou futuros) são deslocados para o último mês
+    completo, pois o mês atual ainda não tem a série UGPP/T2G finalizada.
 
     Args:
         year (int): Ano de referência solicitado.
         month (int): Mês de referência solicitado.
         max_fallbacks (int): Quantas vezes recuar para o mês anterior.
+        reference_date (datetime.date, optional): Data de referência para testes.
 
     Returns:
         list[tuple[int, int]]: [(ano, mês) solicitado, ..., (ano, mês) recuado].
     """
-    candidates = [(year, month)]
+    latest_complete = _latest_complete_reference_month(reference_date)
+    start = (year, month) if (year, month) <= latest_complete else latest_complete
+
+    candidates = [start]
     for _ in range(max(0, max_fallbacks)):
         candidates.append(_previous_reference_month(*candidates[-1]))
     return candidates
@@ -478,6 +500,19 @@ def _get_t2g_biomass_image(
     if apply_mask:
         biomass_image = biomass_image.updateMask(grassland_mask)
 
+    valid_pixels = biomass_image.reduceRegion(
+        reducer=ee.Reducer.count(),
+        geometry=roi,
+        scale=10,
+        maxPixels=1e13,
+    ).getInfo()
+    if not valid_pixels or not any((count or 0) > 0 for count in valid_pixels.values()):
+        log_warning(
+            f"_get_t2g_biomass_image returned None: no valid UGPP pixels over the ROI "
+            f"for period={start_year}/{start_month}/{start_day} - {end_year}/{end_month}/{end_day}"
+        )
+        return None
+
     return biomass_image, start_year, start_month
 
 
@@ -487,15 +522,15 @@ def _get_t2g_biomass_array(
     month: int,
     year: int,
     grid: Optional[RasterGrid] = None,
-    max_fallbacks: int = 1,
+    max_fallbacks: int = 2,
 ):
     """
     Returns the unmasked T2G biomass array cached on the canonical grid.
 
-    When the requested reference month has no UGPP data, retries up to
-    ``max_fallbacks`` previous months. The cache key includes ``max_fallbacks``
-    so direct-only callers (e.g. the video, with ``max_fallbacks=0``) never
-    reuse a cached fallback period.
+    When the requested reference month has no valid UGPP data over the ROI,
+    retries up to ``max_fallbacks`` previous months. The cache key includes
+    ``max_fallbacks`` so direct-only callers (e.g. the video, with
+    ``max_fallbacks=0``) never reuse a cached fallback period.
     """
     grid = grid or grid_for_roi(roi, scale=10, buffer_m=_FEATURE_BUFFER)
     cache_key = raster_layers.layer_cache_key(
@@ -507,10 +542,15 @@ def _get_t2g_biomass_array(
         values = raster_layers.clean_mask_values(
             dataset["tonC_hec"].isel(time=0).values
         )
-        return (
-            values,
-            int(dataset.attrs.get("target_year", year)),
-            int(dataset.attrs.get("target_month", month)),
+        if np.isfinite(values).any():
+            return (
+                values,
+                int(dataset.attrs.get("target_year", year)),
+                int(dataset.attrs.get("target_month", month)),
+            )
+        log_warning(
+            f"_get_t2g_biomass_array: cached T2G layer for {month}/{year} is empty; "
+            "recomputing"
         )
 
     result = None
@@ -539,6 +579,14 @@ def _get_t2g_biomass_array(
     dataset = raster_layers.download_image_dataset(
         biomass_image, grid, band_name="tonC_hec", dtype="float32"
     )
+    values = raster_layers.clean_mask_values(dataset["tonC_hec"].isel(time=0).values)
+    if not np.isfinite(values).any():
+        log_warning(
+            f"_get_t2g_biomass_array: no finite biomass values for "
+            f"{target_month}/{target_year}; returning None"
+        )
+        return None
+
     dataset.attrs.update(
         {
             "target_year": int(target_year),
@@ -550,11 +598,7 @@ def _get_t2g_biomass_array(
     )
     save_dataset(feature_key, cache_key, dataset, kind="biomass_t2g")
 
-    return (
-        raster_layers.clean_mask_values(dataset["tonC_hec"].isel(time=0).values),
-        int(target_year),
-        int(target_month),
-    )
+    return values, int(target_year), int(target_month)
 
 
 def _get_pasture_mask_array(
@@ -576,7 +620,7 @@ def retrieve_t2g_biomass_image(
     year: int,
     pasture_mask: Optional[ee.Image] = None,
     feature_key: Optional[str] = None,
-    max_fallbacks: int = 3,
+    max_fallbacks: int = 2,
 ) -> tuple[PIL.Image.Image, int, int] | None:
     """
     Generates a satellite image with the T2G (Time2Graze) biomass layer overlaid
@@ -593,7 +637,7 @@ def retrieve_t2g_biomass_image(
         pasture_mask: Deprecated; kept for backward compatibility.
         feature_key: Stable cache key for the property.
         max_fallbacks (int): How many previous months to try when the requested
-            period has no UGPP data. Defaults to 3 (4 months total).
+            period has no valid UGPP data. Defaults to 2 (3 months total).
 
     Returns:
         tuple[PIL.Image.Image, int, int]: (final image with satellite, biomass,
@@ -623,6 +667,12 @@ def retrieve_t2g_biomass_image(
             return None
 
         biomass, target_year, target_month = result
+        if not np.isfinite(biomass).any():
+            log_warning(
+                f"retrieve_t2g_biomass_image: no finite biomass values for "
+                f"{target_month}/{target_year}; returning None"
+            )
+            return None
         pasture = _get_pasture_mask_array(roi, feature_key, grid)
         inside_roi = raster_render.roi_mask(coords, grid)
         masked = np.where((pasture == 1) & inside_roi, biomass, np.nan)
@@ -754,8 +804,8 @@ def _iterate_reference_months(
 
     Regras:
         - O ano inicial não pode ser anterior a 2025 (início da série UGPP/T2G).
-        - O intervalo final é limitado ao mês de referência atual (mês corrente);
-          pedidos além disso são ajustados (clamp) para o limite, sem erro.
+        - O intervalo final é limitado ao último mês completo (mês anterior ao
+          atual); pedidos além disso são ajustados (clamp) para o limite, sem erro.
         - Meses fora de 1-12 geram erro.
 
     Args:
@@ -771,8 +821,7 @@ def _iterate_reference_months(
         ValueError: Se ano/mês inicial for inválido, meses fora de 1-12 ou
             intervalo vazio após o clamp.
     """
-    today = datetime.date.today()
-
+    complete_limit = _latest_complete_reference_month()
     if not 1 <= start_month <= 12 or not 1 <= end_month <= 12:
         raise ValueError("Os meses informados devem estar entre 1 (janeiro) e 12 (dezembro).")
 
@@ -783,13 +832,12 @@ def _iterate_reference_months(
         )
 
     requested_end = (end_year, end_month)
-    current_limit = (today.year, today.month)
 
-    if requested_end > current_limit:
+    if requested_end > complete_limit:
         log_warning(
-            f"_iterate_reference_months: end {end_year}/{end_month} clamped to current reference month {current_limit[0]}/{current_limit[1]}"
+            f"_iterate_reference_months: end {end_year}/{end_month} clamped to last complete reference month {complete_limit[0]}/{complete_limit[1]}"
         )
-        end_year, end_month = current_limit
+        end_year, end_month = complete_limit
 
     effective_start = (start_year, start_month)
     effective_end = (end_year, end_month)
@@ -797,7 +845,7 @@ def _iterate_reference_months(
     if effective_start > effective_end:
         raise ValueError(
             "O mês/ano inicial deve ser anterior ou igual ao mês/ano final "
-            "(considerando que o período final é limitado ao mês atual)."
+            "(considerando que o período final é limitado ao último mês completo)."
         )
 
     months: list[tuple[int, int]] = []
@@ -928,8 +976,8 @@ def retrieve_t2g_biomass_video(
         coords: Lista de coordenadas representando o MultiPolygon da fazenda.
         start_year (int): Ano do primeiro mês de referência (>= 2025).
         start_month (int): Mês do primeiro mês de referência (1-12).
-        end_year (int): Ano do último mês de referência (limitado ao mês atual).
-        end_month (int): Mês do último mês de referência (1-12, limitado ao mês atual).
+        end_year (int): Ano do último mês de referência (limitado ao último mês completo).
+        end_month (int): Mês do último mês de referência (1-12, limitado ao último mês completo).
         pasture_mask (ee.Image, optional): Máscara de pastagem; padrão: mapa GPW.
 
     Returns:
@@ -1100,6 +1148,10 @@ def get_biomass(
         1: "Janeiro", 2: "Fevereiro", 3: "Março", 4: "Abril", 5: "Maio", 6: "Junho",
         7: "Julho", 8: "Agosto", 9: "Setembro", 10: "Outubro", 11: "Novembro", 12: "Dezembro",
     }
+
+    latest_complete = _latest_complete_reference_month()
+    if (year, month) > latest_complete:
+        year, month = latest_complete
 
     if feature_key:
         grid = grid_for_roi(roi, scale=10, buffer_m=_FEATURE_BUFFER)

@@ -287,14 +287,19 @@ def test_get_biomass_applies_cached_pasture_mask(monkeypatch):
 
 
 def test_reference_month_candidates_retreats_and_wraps_the_year():
+    import datetime
+
     from domain.services.geospatial import gee
 
-    assert gee._reference_month_candidates(2026, 1, 2) == [
+    reference = datetime.date(2026, 11, 15)
+    assert gee._reference_month_candidates(2026, 1, 2, reference) == [
         (2026, 1),
         (2025, 12),
         (2025, 11),
     ]
-    assert gee._reference_month_candidates(2026, 11, 0) == [(2026, 11)]
+    # The current month is still being collected and must never be used.
+    assert gee._reference_month_candidates(2026, 11, 0, reference) == [(2026, 10)]
+    assert gee._reference_month_candidates(2026, 12, 0, reference) == [(2026, 10)]
 
 
 def test_month_period_uses_the_month_itself():
@@ -322,8 +327,8 @@ def test_t2g_biomass_array_uses_the_requested_month_and_retries_previous_months(
         end_year, end_month, end_day, apply_mask=True,
     ):
         calls.append((start_year, start_month))
-        if (start_year, start_month) == (2026, 9):
-            return "image", 2026, 9
+        if (start_year, start_month) == (2025, 9):
+            return "image", 2025, 9
         return None
 
     dataset = xr.Dataset(
@@ -350,14 +355,14 @@ def test_t2g_biomass_array_uses_the_requested_month_and_retries_previous_months(
     )
 
     values, target_year, target_month = gee._get_t2g_biomass_array(
-        roi="roi", feature_key="feature", month=11, year=2026, grid=grid,
+        roi="roi", feature_key="feature", month=11, year=2025, grid=grid,
         max_fallbacks=2,
     )
 
-    # Candidates: nov/2026 -> out/2026 -> set/2026 (second fallback succeeds).
-    assert calls == [(2026, 11), (2026, 10), (2026, 9)]
+    # Candidates: nov/2025 -> out/2025 -> set/2025 (second fallback succeeds).
+    assert calls == [(2025, 11), (2025, 10), (2025, 9)]
     np.testing.assert_array_equal(values.astype(int), [[1, 1], [1, 1]])
-    assert (target_year, target_month) == (2026, 9)
+    assert (target_year, target_month) == (2025, 9)
 
 
 def test_t2g_biomass_array_returns_none_after_all_fallbacks(monkeypatch):
@@ -386,6 +391,86 @@ def test_t2g_biomass_array_returns_none_after_all_fallbacks(monkeypatch):
 
     assert result is None
     assert calls == [(2026, 1), (2025, 12), (2025, 11), (2025, 10)]
+
+
+def test_t2g_biomass_array_defaults_to_two_fallbacks(monkeypatch):
+    from domain.services.geospatial import gee
+
+    calls = []
+
+    def empty_image(*args, **kwargs):
+        calls.append((args[1], args[2]))
+        return None
+
+    monkeypatch.setattr(gee, "_get_t2g_biomass_image", empty_image)
+    monkeypatch.setattr(gee, "dataset_exists", lambda *args, **kwargs: False)
+
+    result = gee._get_t2g_biomass_array(
+        roi="roi", feature_key="feature", month=11, year=2025, grid=_grid(),
+    )
+
+    assert result is None
+    assert calls == [(2025, 11), (2025, 10), (2025, 9)]
+
+
+def test_t2g_biomass_array_recomputes_an_empty_cached_layer(monkeypatch):
+    from domain.services.geospatial import gee
+
+    empty_dataset = xr.Dataset(
+        {"tonC_hec": (("time", "y", "x"), np.full((1, 2, 2), np.nan, dtype=np.float32))},
+        coords={
+            "time": [np.datetime64("2000-01-01")],
+            "y": [0.5, -0.5],
+            "x": [0.5, 1.5],
+        },
+    )
+    empty_dataset.attrs.update({"target_year": 2025, "target_month": 11})
+    good_dataset = xr.Dataset(
+        {"tonC_hec": (("time", "y", "x"), np.ones((1, 2, 2), dtype=np.float32))},
+        coords=empty_dataset.coords,
+    )
+    calls = []
+
+    def fake_image(*args, **kwargs):
+        calls.append((args[1], args[2]))
+        return "image", 2025, 11
+
+    monkeypatch.setattr(gee, "dataset_exists", lambda *args, **kwargs: True)
+    monkeypatch.setattr(gee, "load_dataset", lambda *args, **kwargs: empty_dataset)
+    monkeypatch.setattr(gee, "_get_t2g_biomass_image", fake_image)
+    monkeypatch.setattr(
+        gee.raster_layers, "download_image_dataset", lambda *args, **kwargs: good_dataset
+    )
+    monkeypatch.setattr(gee, "save_dataset", lambda *args, **kwargs: None)
+
+    values, target_year, target_month = gee._get_t2g_biomass_array(
+        roi="roi", feature_key="feature", month=11, year=2025, grid=_grid(),
+    )
+
+    assert calls == [(2025, 11)]
+    np.testing.assert_array_equal(values.astype(int), [[1, 1], [1, 1]])
+    assert (target_year, target_month) == (2025, 11)
+
+
+def test_retrieve_t2g_biomass_image_returns_none_for_an_empty_biomass_array(monkeypatch):
+    from domain.services.geospatial import gee
+
+    monkeypatch.setattr(gee.ee.Geometry, "MultiPolygon", lambda coords: "roi")
+    monkeypatch.setattr(gee, "grid_for_roi", lambda *args, **kwargs: _grid())
+    monkeypatch.setattr(
+        gee,
+        "_get_t2g_biomass_array",
+        lambda **kwargs: (np.full((2, 2), np.nan, dtype=np.float32), 2026, 11),
+    )
+
+    result = gee.retrieve_t2g_biomass_image(
+        coords=[[[[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.0, 0.0]]]],
+        month=11,
+        year=2026,
+        feature_key="feature",
+    )
+
+    assert result is None
 
 
 def test_resolve_gpw_biomass_year_falls_back_to_the_latest_year(monkeypatch):

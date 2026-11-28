@@ -1,5 +1,5 @@
 """
-Testes da tool `generate_biomass_image`: período opcional, fallback de até quatro
+Testes da tool `generate_biomass_image`: período opcional, fallback de até três
 meses no T2G e fallback anual do GPW (com o ano mais recente quando o pedido não
 existe no GPW).
 
@@ -42,7 +42,7 @@ def _patch_property(monkeypatch):
     monkeypatch.setattr(analysis_tools, "resolve_feature", lambda *args, **kwargs: _property())
 
 
-def test_uses_current_month_and_year_when_period_is_omitted(monkeypatch):
+def test_uses_last_complete_month_when_period_is_omitted(monkeypatch):
     _patch_property(monkeypatch)
     monkeypatch.setattr(analysis_tools.datetime, "date", _FixedDate)
 
@@ -56,8 +56,27 @@ def test_uses_current_month_and_year_when_period_is_omitted(monkeypatch):
 
     result = analysis_tools.generate_biomass_image(run_context=None, feature_id="feature")
 
-    assert calls == [(11, 2026)]
+    # _FixedDate is 16/11/2026; the current month is still being collected.
+    assert calls == [(10, 2026)]
     assert "Não havia dados" not in result.content
+
+
+def test_reports_fallback_when_current_month_is_explicitly_requested(monkeypatch):
+    _patch_property(monkeypatch)
+    monkeypatch.setattr(analysis_tools.datetime, "date", _FixedDate)
+    monkeypatch.setattr(
+        analysis_tools,
+        "retrieve_t2g_biomass_image",
+        lambda *args, **kwargs: (_image(), 2026, 10),
+    )
+
+    result = analysis_tools.generate_biomass_image(
+        run_context=None, feature_id="feature", month=11, year=2026
+    )
+
+    assert "mês 10, ano 2026" in result.content
+    assert "11/2026" in result.content
+    assert "Não havia dados" in result.content
 
 
 def test_passes_the_requested_month_and_year(monkeypatch):

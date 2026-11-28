@@ -304,7 +304,7 @@ def build_boletim_story(
         pdf.masthead(farm_name, subtitle),
         pdf.spacer(4),
         pdf.warning_box(
-            "A biomassa é calculada para o mês/ano atual. A idade e o uso do solo (LULC) "
+            "A biomassa é calculada para o último mês completo. A idade e o uso do solo (LULC) "
             "refletem o ano mais recente disponível no MapBiomas, podendo estar até um ano defasados."
         ),
         pdf.spacer(4),

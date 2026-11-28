@@ -25,7 +25,7 @@ _MOCK_PATH = Path(__file__).resolve().parents[2] / "domain/utils/mocks/new_prope
 pytestmark = pytest.mark.integration
 
 # Referência de setembro/2026, período com imagens Time2Graze; se o mês pedido
-# ainda não tiver imagem, o mapa cai para um dos 3 meses anteriores.
+# ainda não tiver imagem, o mapa cai para um dos 2 meses anteriores.
 _MONTH, _YEAR = 9, 2026
 
 
@@ -67,7 +67,7 @@ def test_biomass_map_accepts_the_estimated_mask():
     assert result is not None
     image, year, month = result
     assert image.size[0] > 0
-    assert (year, month) in _reference_month_candidates(_YEAR, _MONTH, max_fallbacks=3)
+    assert (year, month) in _reference_month_candidates(_YEAR, _MONTH, max_fallbacks=2)
 
 
 def test_gpw_biomass_map_renders_with_its_colorbar():
