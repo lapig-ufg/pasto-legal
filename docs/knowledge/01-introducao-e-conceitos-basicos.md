@@ -61,13 +61,12 @@ Com a propriedade cadastrada, o Agente Analista entra em ação cruzando dados d
 ### 3.1. Estatísticas e Diagnósticos
 O sistema pode gerar relatórios detalhados contendo os seguintes indicadores para um ano específico:
 1. **Biomassa:** Quantidade de matéria seca acumulada no ano.
-2. **Vigor:** Saúde da vegetação (índices vegetativos) no ano.
-3. **Idade da Pastagem:** Há quanto tempo a área está estabelecida no ano.
-4. **Uso e Cobertura da Terra:** O que é pasto, floresta, agricultura, etc.
+2. **Idade da Pastagem:** Há quanto tempo a área está estabelecida no ano.
+3. **Uso e Cobertura da Terra:** O que é pasto, floresta, agricultura, etc.
 
 * **Exemplos de Prompts:**
     * *"Gere as estatísticas de pastagem da Fazenda Vale Verde."*
-    * *"Qual é o vigor e a biomassa acumulada na minha propriedade? Faça um diagnóstico."*
+    * *"Qual é a biomassa acumulada na minha propriedade? Faça um diagnóstico."*
     * *"Me dê um relatório completo de uso do solo e idade do pasto do Sítio do Sol referente a 2022."*
 
 ### 3.2. Geração de Imagens de Biomassa

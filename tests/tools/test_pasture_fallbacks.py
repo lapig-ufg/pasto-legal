@@ -10,12 +10,9 @@ from domain.schemas.property_stats import (
     LULCData,
     LULCStats,
     Value,
-    VigorData,
-    VigorStats,
 )
-from domain.services.geospatial import pasture_age, pasture_vigor
+from domain.services.geospatial import pasture_age
 from domain.services.geospatial.pasture_age import AgeAnalysis
-from domain.services.geospatial.pasture_vigor import VigorAnalysis
 from domain.tools import analysis_tools
 
 
@@ -24,21 +21,6 @@ def _age_stats() -> AgeStats:
         observation_year=2024,
         data=[AgeData(age="1-10", amount=Value(value=12.0, unity="hectares (ha)"))],
     )
-
-
-def _vigor_stats() -> VigorStats:
-    return VigorStats(
-        observation_year=2024,
-        data=[VigorData(vigor="Alto", amount=Value(value=7.0, unity="hectares (ha)"))],
-    )
-
-
-class _FakeRoi:
-    def coordinates(self):
-        return self
-
-    def getInfo(self):
-        return "coords"
 
 
 def test_analyze_pasture_age_falls_back_to_static(monkeypatch):
@@ -80,26 +62,6 @@ def test_analyze_pasture_age_does_not_call_static_when_estimate_succeeds(monkeyp
     assert result.image == "estimated-map"
 
 
-def test_analyze_pasture_vigor_falls_back_to_static(monkeypatch):
-    monkeypatch.setattr(
-        pasture_vigor,
-        "estimate_pasture_vigor",
-        lambda **kwargs: (_ for _ in ()).throw(RuntimeError("embedding unavailable")),
-    )
-    monkeypatch.setattr(pasture_vigor, "get_pasture_vigor", lambda **kwargs: _vigor_stats())
-    monkeypatch.setattr(pasture_vigor, "latest_asset_year", lambda *args, **kwargs: 2024)
-    monkeypatch.setattr(
-        pasture_vigor, "retrieve_pasture_vigor_image", lambda **kwargs: "static-map"
-    )
-
-    result = pasture_vigor.analyze_pasture_vigor(roi=_FakeRoi(), car_code="CAR-1")
-
-    assert result.source == "mapbiomas"
-    assert result.pred_year == 2024
-    assert result.stats is not None
-    assert result.image == "static-map"
-
-
 def _property() -> Feature:
     return Feature(
         feature_id="CAR-1",
@@ -132,14 +94,6 @@ def test_get_pasture_stats_composes_the_individual_analyses(monkeypatch):
     )
     monkeypatch.setattr(
         analysis_tools,
-        "analyze_pasture_vigor",
-        lambda **kwargs: VigorAnalysis(
-            stats=_vigor_stats(), image=None, pred_year=2024,
-            train_year=None, source="mapbiomas",
-        ),
-    )
-    monkeypatch.setattr(
-        analysis_tools,
         "get_land_use_land_cover",
         lambda *args, **kwargs: LULCStats(
             observation_year=2024,
@@ -151,5 +105,4 @@ def test_get_pasture_stats_composes_the_individual_analyses(monkeypatch):
 
     assert "Biomassa" in result.content
     assert "idade" in result.content.lower()
-    assert "vigor" in result.content.lower()
     assert "LULC" in result.content

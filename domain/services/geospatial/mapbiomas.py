@@ -1,9 +1,9 @@
 """MapBiomas assets, class names and year helpers.
 
-Every pasture layer (classification, age, vigor, LULC) uses a different
-MapBiomas asset, with different band layouts and base years. This module keeps
-those details in one place so the analysis modules do not duplicate asset IDs
-or year-clamping logic.
+Every pasture layer (classification, age, LULC) uses a different MapBiomas
+asset, with different band layouts and base years. This module keeps those
+details in one place so the analysis modules do not duplicate asset IDs or
+year-clamping logic.
 """
 
 from typing import Dict
@@ -39,20 +39,14 @@ AGE_ASSET = (
     "projects/mapbiomas-public/assets/brazil/lulc/collection10/"
     "mapbiomas_brazil_collection10_pasture_age_v2"
 )
-VIGOR_ASSET = (
-    "projects/mapbiomas-public/assets/brazil/lulc/collection10/"
-    "mapbiomas_brazil_collection10_pasture_vigor_v3"
-)
 LULC_ASSET = (
     "projects/mapbiomas-public/assets/brazil/lulc/collection10/"
     "mapbiomas_brazil_collection10_integration_v2"
 )
 
-# Band 0 of the age/LULC assets is classification_1985; the vigor asset starts
-# at 2000.
+# Band 0 of the age/LULC assets is classification_1985.
 AGE_ASSET_BASE_YEAR = 1985
 LULC_ASSET_BASE_YEAR = 1985
-VIGOR_ASSET_BASE_YEAR = 2000
 
 PASTURE_CLASS = 15
 
@@ -66,12 +60,6 @@ AGE_CLASSES: Dict[int, str] = {
     3: "20-30",
     4: "30-40",
     5: "≥40 (idade real indeterminada)",
-}
-
-VIGOR_CLASSES: Dict[int, str] = {
-    1: "Baixo: pastagens com baixo vigor vegetativo e indícios de degradação severa, potencialmente biológica.",
-    2: "Médio: pastagens com médio vigor vegativo e indícios de degração moderada.",
-    3: "Alto: pastagens com alto vigor vegetativo.",
 }
 
 LULC_CLASSES: Dict[int, str] = {
@@ -115,7 +103,7 @@ def latest_asset_year(asset_id: str, base_year: int = 2000) -> int:
     """Latest year available in an asset whose bands are indexed by position.
 
     Band 0 is ``base_year``, band 1 is ``base_year + 1``, and so on. Used by the
-    age, vigor and LULC assets.
+    age and LULC assets.
     """
     band_count = ee.Image(asset_id).bandNames().size().getInfo()
     return base_year + band_count - 1

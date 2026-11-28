@@ -8,7 +8,6 @@ Ao acessar ou utilizar a plataforma Pasto Legal, incluindo o bot via WhatsApp e 
 **2. Descrição do Serviço**
 O Pasto Legal é uma plataforma de ciência aberta desenvolvida pelo Laboratório de Processamento de Imagens e Geoprocessamento (LAPIG) da Universidade Federal de Goiás (UFG), com apoio do iCS e da Solved. O serviço oferece:
 * Monitoramento da saúde de pastagens por meio de dados de satélite (Sentinel-2);
-* Análise de vigor vegetativo e sazonalidade via índices espectrais (NDVI, EVI);
 * Interação por inteligência artificial via WhatsApp, utilizando modelos de linguagem (Google Gemini);
 * Acesso gratuito a dados e relatórios geoespaciais.
 

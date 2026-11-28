@@ -14,7 +14,7 @@ The system is designed to be as natural as talking to a trusted agronomist — n
 
 **Core capabilities:**
 
-- 🛰️ **Pasture health monitoring** — biomass, vegetation vigor, pasture age, and land-use/cover maps derived from satellite imagery
+- 🛰️ **Pasture health monitoring** — biomass, pasture age, and land-use/cover maps derived from satellite imagery
 - 🐄 **Carrying capacity calculations** — real stocking rates and ideal carrying capacity (UA/ha) using the LAPIG methodology
 - 📋 **Property registration** — lookup and register properties by CAR/SICAR code, GPS coordinates, or Google Maps link
 - 🌾 **Agronomic consultancy** — EMBRAPA-validated guidance on forage management, stocking rates, and pasture recovery
@@ -128,7 +128,7 @@ graph TD
 | **Language** | Python 3.12+ |
 | **LLM** | Google Gemini (`gemini-3.5-flash-lite` by default) — configurable to Ollama for local models |
 | **TTS** | Google Gemini TTS (`gemini-3.1-flash-tts-preview`) |
-| **Satellite data** | Google Earth Engine, MapBiomas Collections (biomass, LULC, vigor, pasture age), Sentinel-2, Landsat |
+| **Satellite data** | Google Earth Engine, MapBiomas Collections (biomass, LULC, pasture age), Sentinel-2, Landsat |
 | **Property registry** | SICAR public API + DuckDB spatial queries on local Parquet files |
 | **Web framework** | FastAPI (WhatsApp webhook, via Semente) + Streamlit (web UI, via Semente) |
 | **Database** | PostgreSQL (prod) / SQLite (dev) via SQLAlchemy + DuckDB (geospatial) + PgVector/ChromaDb (knowledge base) |

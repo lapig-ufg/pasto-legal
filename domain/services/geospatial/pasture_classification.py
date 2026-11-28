@@ -240,7 +240,7 @@ def _classify(roi: ee.Geometry, train_year: int, pred_year: int) -> Tuple[ee.Ima
     return classified, embedding_check
 
 
-# Small in-process cache so age, vigor, biomass mask and classification share a
+# Small in-process cache so age, biomass mask and classification share a
 # single RandomForest training for the same property/year inside one request.
 # Keyed by the stable property key + years (never by the user-facing name).
 _CLASSIFY_CACHE: dict[tuple[str, int, int], Tuple[ee.Image, ee.Image]] = {}

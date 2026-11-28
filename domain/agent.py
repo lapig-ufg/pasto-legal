@@ -27,7 +27,6 @@ from domain.tools.analysis_tools import (
     get_pasture_age,
     get_pasture_biomass_history,
     get_pasture_stats,
-    get_pasture_vigor,
     get_topographic_stats,
 )
 from domain.tools.property_tools import (
@@ -68,7 +67,6 @@ _ANALYST_TOOLS = [
     get_topographic_stats,
     get_pasture_biomass_history,
     get_pasture_age,
-    get_pasture_vigor,
     generate_property_image,
     generate_biomass_image,
     generate_biomass_video,

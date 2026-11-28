@@ -10,8 +10,6 @@ from domain.schemas.property_stats import (
     PastureStats,
     PropertyStats,
     Value,
-    VigorData,
-    VigorStats,
 )
 
 
@@ -41,7 +39,6 @@ def test_pasture_stats_result_composition():
     pasture = PastureStats(
         biomass_stats=BiomassStats(observation_year=2025, period="anual", amount=Value(value=550.2, unity="toneladas")),
         age_stats=AgeStats(observation_year=2024, data=[AgeData(age="1 a 10 anos", amount=Value(value=100.0, unity="hectares"))]),
-        vigor_stats=VigorStats(observation_year=2024, data=[VigorData(vigor="Alto", amount=Value(value=120.0, unity="hectares"))]),
         lulc_stats=LULCStats(observation_year=2024, data=[LULCData(lulc_class="Pastagem", amount=Value(value=150.0, unity="hectares"))]),
     )
     result = PropertyStats(car_code="GO-1", list_pasture_stats=[pasture])

@@ -182,9 +182,8 @@ Ferramentas para integração com o Cadastro Ambiental Rural (CAR).
 Integração com Google Earth Engine para análise de dados geoespaciais. Cada
 indicador usa a estimativa mais recente e, quando ela não pode ser calculada,
 o mapeamento estático do MapBiomas.
-- **`get_pasture_stats`**: Retorna biomassa, idade, vigor e uso/cobertura do solo.
+- **`get_pasture_stats`**: Retorna biomassa, idade e uso/cobertura do solo.
 - **`get_pasture_age`**: Retorna a idade da pastagem e um mapa por faixa de idade.
-- **`get_pasture_vigor`**: Retorna o vigor da pastagem e um mapa por classe.
 - **`get_pasture_biomass_history`**: Retorna a série histórica de biomassa (GPW).
 - **`generate_pasture_classification_image`**: Cria o mapa de pasto x não-pasto.
 - **`generate_property_image`**: Cria imagens de satélite com o contorno da propriedade.
@@ -284,7 +283,7 @@ sequenceDiagram
     WF->>T: normal_response -> Team (técnica, propriedade registrada)
     T->>A: Aciona Analista
     A->>F: Executa query_pasture()
-    F-->>A: Retorna métricas (Biomassa, Vigor)
+    F-->>A: Retorna métricas (Biomassa, Idade, LULC)
     A-->>T: Consolida diagnóstico técnico
     T-->>WF: Resposta técnica
     WF->>W: merge_response (com gradação de satisfação)

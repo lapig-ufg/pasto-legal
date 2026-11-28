@@ -59,7 +59,7 @@ def _utm_crs_for_roi(roi: ee.Geometry) -> str:
 class RasterGrid:
     """Grade raster canônica compartilhada por todas as camadas de um imóvel.
 
-    Todas as camadas (satélite, pastagem, biomassa, idade, vigor, solo) precisam
+    Todas as camadas (satélite, pastagem, biomassa, idade, solo) precisam
     usar exatamente o mesmo CRS/transform/dimensões para que máscaras e overlays
     possam ser combinados localmente, sem reprojeção no momento do render.
     """

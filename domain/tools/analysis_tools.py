@@ -33,7 +33,6 @@ from domain.services.geospatial.pasture_classification import (
 )
 from domain.services.geospatial.pasture_biomass import estimate_pasture_biomass_history
 from domain.services.geospatial.pasture_age import analyze_pasture_age
-from domain.services.geospatial.pasture_vigor import analyze_pasture_vigor
 from domain.services.geospatial.season_forecast import get_rain_onset, get_dry_season_onset
 from domain.services.geospatial.climate_outlook import estimate_monthly_precipitation_outlook, estimate_temperature_outlook
 from domain.services.boletim_scripts import build_boletim_chat_summary, build_boletim_story, generate_boletim_diagnostic
@@ -497,13 +496,12 @@ def generate_soil_texture_image(run_context: RunContext, feature_id: str) -> Too
 @tool(tool_hooks=[_require_registered_property])
 def get_pasture_stats(run_context: RunContext, feature_id: str):
     """
-    Recupera estatísticas de biomassa, vigor vegetativo, idade da pastagem e
-    classificação de uso do solo para a referência mais recente disponível. Cada
-    indicador usa a estimativa mais atual e, quando ela não pode ser calculada,
-    o mapeamento oficial do MapBiomas.
+    Recupera estatísticas de biomassa, idade da pastagem e classificação de uso
+    do solo para a referência mais recente disponível. Cada indicador usa a
+    estimativa mais atual e, quando ela não pode ser calculada, o mapeamento
+    oficial do MapBiomas.
 
     Use esta ferramenta quando o usuário perguntar sobre:
-    - Saúde ou qualidade da pastagem (degradação, vigor).
     - Quantidade de biomassa disponível.
     - Classificação de uso do solo (LULC) incluindo: Silvicultura, Cana, Soja, Arroz, Café, Citrus, etc.
     - Idade da pastagem.
@@ -512,7 +510,7 @@ def get_pasture_stats(run_context: RunContext, feature_id: str):
         feature_id (str): Identificador (id) da feição registrada.
 
     Return:
-        Dicionário contendo a área de biomassa, vigor da pastagem, idade e uso e cobertura do solo.
+        Dicionário contendo a área de biomassa, idade e uso e cobertura do solo.
     """
     log_debug(f"get_pasture_stats: feature_id={feature_id}")
     try:
@@ -530,13 +528,11 @@ def get_pasture_stats(run_context: RunContext, feature_id: str):
             roi, today.month, today.year, feature_key=feature_key
         )
         age_analysis = analyze_pasture_age(roi=roi, car_code=feature_key)
-        vigor_analysis = analyze_pasture_vigor(roi=roi, car_code=feature_key)
         lulc_stats = get_land_use_land_cover(roi, today.year, today.month)
 
         new_pasture_stats = PastureStats(
             biomass_stats=biomass_stats,
             age_stats=age_analysis.stats,
-            vigor_stats=vigor_analysis.stats,
             lulc_stats=lulc_stats,
         )
 
@@ -605,12 +601,12 @@ def _safe_fetch_image(label: str, fetch_fn):
 def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolResult:
     """
     Gera um boletim em PDF consolidando as análises da propriedade rural — localização,
-    classificação de pastagem, biomassa, vigor, tipos de solo, histórico de biomassa
+    classificação de pastagem, biomassa, tipos de solo, histórico de biomassa
     (série 2000-atual), topografia e panorama climático (chuva/temperatura previstos) —
     com os mapas e gráficos correspondentes, pronto para compartilhar com agrônomos ou
     parceiros.
 
-    IMPORTANTE: a biomassa é calculada para o mês/ano atual; idade, vigor e uso do
+    IMPORTANTE: a biomassa é calculada para o mês/ano atual; idade e uso do
     solo (LULC) refletem o ano mais recente disponível no MapBiomas (2024). Avise o
     usuário sobre essa defasagem ao entregar o boletim.
 
@@ -646,10 +642,6 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
             "idade da pastagem",
             lambda: analyze_pasture_age(roi=roi, car_code=feature_key),
         )
-        vigor_analysis = _safe_fetch_image(
-            "vigor da pastagem",
-            lambda: analyze_pasture_vigor(roi=roi, car_code=feature_key),
-        )
         lulc_stats = _safe_fetch_image(
             "uso e cobertura do solo",
             lambda: get_land_use_land_cover(roi, today.year, today.month),
@@ -658,7 +650,6 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
         pasture_stats = PastureStats(
             biomass_stats=biomass_stats,
             age_stats=age_analysis.stats if age_analysis else None,
-            vigor_stats=vigor_analysis.stats if vigor_analysis else None,
             lulc_stats=lulc_stats,
         )
         car_code = selected_property.get_metadata("car_code") or selected_property.id or ""
@@ -681,7 +672,6 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
             return retrieve_gpw_biomass_image(coords, feature_key=feature_key)[0]
 
         biomass_map_image = _safe_fetch_image("mapa de biomassa", _fetch_biomass_image)
-        vigor_map_image = vigor_analysis.image if vigor_analysis else None
         soil_map_image = _safe_fetch_image(
             "mapa de textura do solo",
             lambda: retrieve_feature_soil_texture_image(coords, feature_key=feature_key),
@@ -711,7 +701,6 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
             stats,
             location_image_bytes=_pil_to_png_bytes(location_image),
             pasture_map_image_bytes=_pil_to_png_bytes(pasture_map_image),
-            vigor_map_image_bytes=_pil_to_png_bytes(vigor_map_image) if vigor_map_image else None,
             biomass_map_image_bytes=_pil_to_png_bytes(biomass_map_image) if biomass_map_image else None,
             soil_map_image_bytes=_pil_to_png_bytes(soil_map_image) if soil_map_image else None,
             soil_stats=soil_stats,
@@ -853,70 +842,4 @@ def get_pasture_age(run_context: RunContext, feature_id: str) -> ToolResult:
 
     except Exception as e:
         log_error(f"get_pasture_age: {e}")
-        return ToolResult(content=_unexpected_error(e))
-
-
-@tool(tool_hooks=[_require_registered_property])
-def get_pasture_vigor(run_context: RunContext, feature_id: str) -> ToolResult:
-    """
-    Retorna o vigor da pastagem (Baixo/Médio/Alto) para a referência mais
-    recente disponível. Usa a estimativa mais atual e, quando ela não pode ser
-    calculada, o mapeamento oficial do MapBiomas.
-
-    A estimativa própria usa regressão harmônica sobre NDVI (Sentinel-2 +
-    Cloud Score+) calibrada contra o asset estático de vigor do MapBiomas. Não é
-    a metodologia oficial do MapBiomas — avise o usuário disso ao entregar o
-    resultado, especialmente se a calibração cair no modo de limiar fixo.
-
-    params:
-        feature_id (str): Identificador (id) da feição registrada.
-
-    Return:
-        ToolResult: Área (ha) por classe de vigor e um mapa PNG da propriedade.
-    """
-    log_debug(f"get_pasture_vigor: feature_id={feature_id}")
-    try:
-        selected_property = resolve_feature(run_context, feature_id)
-        if selected_property is None:
-            log_warning(f"Feição não encontrada: {feature_id}")
-            return ToolResult(content=_feature_not_found(feature_id))
-
-        roi = ee.Geometry.MultiPolygon(selected_property.get_coords())
-        result = analyze_pasture_vigor(
-            roi=roi, car_code=_cache_key_for(selected_property)
-        )
-
-        lines = [
-            f"- {item.vigor}: {item.amount.value} ha"
-            for item in result.stats.data
-        ]
-
-        if result.source == "mapbiomas":
-            source_note = "mapeamento oficial do MapBiomas"
-            disclaimer = ""
-        else:
-            source_note = "estimativa mais recente"
-            disclaimer = (
-                "\n\nAVISO: estimativa heurística própria (não é a metodologia oficial do MapBiomas)."
-                if result.calibration_status == "fallback"
-                else "\n\nEstimativa heurística própria, calibrada com o dado oficial do MapBiomas para esta propriedade."
-            )
-
-        content = (
-            f"Vigor da pastagem para {result.pred_year} ({source_note}):\n"
-            + ("\n".join(lines) if lines else "Nenhuma área de pastagem mapeada.")
-            + disclaimer
-        )
-
-        images = []
-        if result.image is not None:
-            buffer = BytesIO()
-            result.image.save(buffer, format="PNG")
-            images.append(Image(content=buffer.getvalue()))
-
-        log_debug(f"get_pasture_vigor: vigor gerado ({selected_property.id}, {result.source})")
-        return ToolResult(content=content, images=images or None)
-
-    except Exception as e:
-        log_error(f"get_pasture_vigor: {e}")
         return ToolResult(content=_unexpected_error(e))

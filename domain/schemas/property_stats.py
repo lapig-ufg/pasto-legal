@@ -52,26 +52,6 @@ class AgeStats(BaseModel):
         )
 
 
-class VigorData(BaseModel):
-    vigor: str = Field(..., description="Índice de saúde vegetativa e produtividade da pastagem.")
-    amount: Value = Field(..., description="Área territorial que apresenta este nível de vigor biológico.")
-
-    def __str__(self) -> str:
-        return f"  * Nível de vigor '{self.vigor}': {self.amount} de área territorial apresentando esta condição."
-
-
-class VigorStats(BaseModel):
-    observation_year: int = Field(..., description="Ano de referência.")
-    data: List[VigorData] = Field(..., description="Classes de vigor de pastagem.")
-
-    def __str__(self) -> str:
-        linhas_dados = "\n".join(str(item) for item in self.data)
-        return (
-            f"- Ano de Referência: {self.observation_year}\n"
-            f"- Desempenho da performance vegetativa e vigor biológico atual:\n{linhas_dados}"
-        )
-
-
 class LULCData(BaseModel):
     lulc_class: str = Field(..., description="Categoria de Uso e Cobertura da Terra (Land Use and Land Cover).")
     amount: Value = Field(..., description="Área territorial ocupada pela classe de cobertura/uso.")
@@ -115,12 +95,11 @@ class SoilStats(BaseModel):
 class PastureStats(BaseModel):
     biomass_stats: Optional[BiomassStats] = Field(None, description="Dados de produtividade primária (biomassa).")
     age_stats: Optional[AgeStats] = Field(None, description="Distribuição histórica da pastagem.")
-    vigor_stats: Optional[VigorStats] = Field(None, description="Indicadores de performance vegetativa atual.")
     lulc_stats: Optional[LULCStats] = Field(None, description="Mapeamento de uso do solo.")
 
     def __str__(self) -> str:
         sections = ["# RELATÓRIO AGROAMBIENTAL: ESTATÍSTICAS E ANÁLISE DE PASTAGENS"]
-        sections.append("Este relatório descreve o estado atual, histórico e biológico das áreas monitoradas.\n")
+        sections.append("Este relatório descreve o estado atual, histórico e uso do solo das áreas monitoradas.\n")
         
         if self.biomass_stats:
             sections.append("## 1. Produtividade Primária e Estoque de Carbono (Biomassa)")
@@ -132,13 +111,8 @@ class PastureStats(BaseModel):
             sections.append(str(self.age_stats))
             sections.append("---")
             
-        if self.vigor_stats:
-            sections.append("## 3. Qualidade Biológica e Performance Vegetativa Atual (Vigor)")
-            sections.append(str(self.vigor_stats))
-            sections.append("---")
-            
         if self.lulc_stats:
-            sections.append("## 4. Cobertura do Solo e Integração de Paisagem (LULC)")
+            sections.append("## 3. Cobertura do Solo e Integração de Paisagem (LULC)")
             sections.append(str(self.lulc_stats))
             sections.append("---")
             

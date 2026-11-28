@@ -36,7 +36,7 @@ _LOCAL_CACHE_ROOT = Path("tmp")
 
 _S3_ENVS = {"production", "stagging"}
 
-# Layers whose data ages out. Static assets (soil, age, vigor) and the biomass
+# Layers whose data ages out. Static assets (soil, age) and the biomass
 # history chart (keyed by the GPW year) are deliberately left out.
 CACHE_TTL = datetime.timedelta(days=7)
 CACHE_TTL_KINDS = frozenset(
