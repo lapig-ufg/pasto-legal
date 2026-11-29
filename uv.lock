@@ -3342,7 +3342,7 @@ requires-dist = [
     { name = "retry-requests", specifier = ">=1.0.0" },
     { name = "rich", specifier = "==14.0.0" },
     { name = "s3fs", specifier = ">=2026.6.0" },
-    { name = "semente-agents", extras = ["geo", "knowledge"], git = "https://github.com/lapig-ufg/semente.git?tag=v0.1.0" },
+    { name = "semente-agents", extras = ["geo", "knowledge"], git = "https://github.com/lapig-ufg/semente.git?tag=v0.1.1" },
     { name = "sqlalchemy", specifier = "==2.0.41" },
     { name = "streamlit", specifier = ">=1.52.2" },
     { name = "svglib", specifier = ">=2.0.2" },
@@ -4878,8 +4878,8 @@ wheels = [
 
 [[package]]
 name = "semente-agents"
-version = "0.1.0"
-source = { git = "https://github.com/lapig-ufg/semente.git?tag=v0.1.0#3d1ed952b4d41bc52296cb50673d29a96fa3ff03" }
+version = "0.1.1"
+source = { git = "https://github.com/lapig-ufg/semente.git?tag=v0.1.1#6f6ff2f37175a8904422d65d9e1b057356d49614" }
 dependencies = [
     { name = "agno" },
     { name = "fastapi" },
