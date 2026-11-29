@@ -606,21 +606,10 @@ def _safe_fetch_image(label: str, fetch_fn):
 @tool(tool_hooks=[_require_registered_property])
 def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolResult:
     """
-    Gera um boletim em PDF consolidando as análises da propriedade rural — localização,
-    classificação de pastagem, biomassa, tipos de solo, histórico de biomassa
-    (série 2000-atual), topografia e panorama climático (chuva/temperatura previstos) —
-    com os mapas e gráficos correspondentes, pronto para compartilhar com agrônomos ou
-    parceiros.
-
-    IMPORTANTE: a biomassa é calculada para o último mês completo; idade e uso do
-    solo (LULC) refletem o ano mais recente disponível no MapBiomas (2024). Avise o
-    usuário sobre essa defasagem ao entregar o boletim.
+    Gera um boletim em PDF consolidando as análises da propriedade rural.
 
     Use apenas quando o usuário pedir explicitamente um boletim, relatório ou PDF
-    para compartilhar ou baixar. A geração consulta o satélite, o histórico de biomassa
-    (exportação pixel a pixel) e serviços de previsão do tempo, podendo levar alguns
-    minutos na primeira vez (chamadas seguintes para a mesma propriedade são mais
-    rápidas graças ao cache do histórico de biomassa).
+    para compartilhar ou baixar.
 
     params:
         feature_id (str): Identificador (id) da feição registrada.
@@ -747,9 +736,7 @@ def get_pasture_biomass_history(run_context: RunContext, feature_id: str) -> Too
     gráfico de tendência.
 
     Use quando o usuário perguntar sobre a evolução/tendência da biomassa da pastagem ao
-    longo dos anos, não apenas o valor mais recente. Resolução nativa da fonte (GPW) é
-    30m, reamostrada pra grade de 10m — não inventa precisão espacial por talhão maior
-    que a da fonte.
+    longo dos anos, não apenas o valor mais recente.
 
     params:
         feature_id (str): Identificador (id) da feição registrada.
