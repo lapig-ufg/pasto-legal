@@ -20,7 +20,7 @@ WORKDIR /app
 
 ENV PATH="/app/.venv/bin:$PATH"
 
-# uv.lock pins semente-agents to the lapig-ufg/semente main branch: uv sync
+# uv.lock pins semente-agents to the lapig-ufg/semente v0.1.0 tag: uv sync
 # fetches it from the repository. git (above) is required for that fetch.
 COPY pyproject.toml uv.lock ./
 

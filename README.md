@@ -156,7 +156,7 @@ Semente is not yet on PyPI — `pyproject.toml` declares it as a git dependency 
 uv sync
 ```
 
-**Branch policy:** this repository tracks the framework's `main` branch (pinned in `pyproject.toml` under `[tool.uv.sources]` and recorded in `uv.lock`). The framework bump procedure is:
+**Version policy:** this repository pins the framework to a release tag (currently `v0.1.0`, pinned in `pyproject.toml` under `[tool.uv.sources]` and recorded in `uv.lock`). The framework bump procedure is:
 
 ```bash
 uv lock --upgrade-package semente-agents
