@@ -15,7 +15,7 @@ import PIL
 import pytest
 
 from semente.backends.toolkit import StateContext
-from semente.tools import File
+from semente.tools import GeoInput, Input
 
 from domain.tools import property_tools
 
@@ -52,16 +52,17 @@ def fake_overview_image(monkeypatch):
     )
 
 
-def _context() -> StateContext:
-    return StateContext(session_state={})
+def _context(geo: GeoInput | None = None) -> StateContext:
+    return StateContext(session_state={}, run_input=Input(geo=geo))
 
 
-def _geojson_file(geojson: str) -> File:
-    return File(
-        content=geojson.encode(),
-        mime_type="application/json",
-        name="property.json",
-        format="geojson",
+def _geo_input(geojson: str | dict) -> GeoInput:
+    payload = json.loads(geojson) if isinstance(geojson, str) else geojson
+    return GeoInput(
+        id="property",
+        geojson=payload,
+        source="file",
+        filename="property.json",
     )
 
 
@@ -81,11 +82,9 @@ def test_start_registration_by_geojson_single_polygon(fake_overview_image):
             ],
         }
     )
-    run_context = _context()
+    run_context = _context(_geo_input(geojson))
 
-    result = property_tools.start_registration_by_geojson(
-        run_context=run_context, files=[_geojson_file(geojson)]
-    )
+    result = property_tools.start_registration_by_geojson(run_context=run_context)
 
     assert run_context.session_state["registration_state"] == "pending"
     assert len(run_context.session_state["candidate_properties"]) == 1
@@ -95,11 +94,9 @@ def test_start_registration_by_geojson_single_polygon(fake_overview_image):
 
 
 def test_start_registration_by_geojson_multi_polygon_creates_paddocks(fake_overview_image):
-    run_context = _context()
+    run_context = _context(_geo_input(_multi_polygon_geojson()))
 
-    result = property_tools.start_registration_by_geojson(
-        run_context=run_context, files=[_geojson_file(_multi_polygon_geojson())]
-    )
+    result = property_tools.start_registration_by_geojson(run_context=run_context)
 
     paddocks = run_context.session_state["pending_paddocks"]
     assert [p["feature_id"] for p in paddocks] == ["Paddock_1", "Paddock_2"]
@@ -111,11 +108,12 @@ def test_start_registration_by_geojson_multi_polygon_creates_paddocks(fake_overv
 
 
 def test_start_registration_by_geojson_invalid_content_returns_instruction(fake_overview_image):
-    run_context = _context()
-
-    result = property_tools.start_registration_by_geojson(
-        run_context=run_context, files=[_geojson_file("{not json")]
+    # A GeoInput is structurally valid GeoJSON, but it may contain no polygon.
+    run_context = _context(
+        _geo_input({"type": "FeatureCollection", "features": []})
     )
+
+    result = property_tools.start_registration_by_geojson(run_context=run_context)
 
     assert run_context.session_state.get("registration_state") is None
     assert "candidate_properties" not in run_context.session_state
@@ -123,23 +121,46 @@ def test_start_registration_by_geojson_invalid_content_returns_instruction(fake_
     assert result.content
 
 
-def test_start_registration_by_geojson_without_file_returns_instruction(fake_overview_image):
+def test_start_registration_by_geojson_without_geo_returns_instruction(fake_overview_image):
     run_context = _context()
 
-    result = property_tools.start_registration_by_geojson(
-        run_context=run_context, files=None
-    )
+    result = property_tools.start_registration_by_geojson(run_context=run_context)
 
     assert run_context.session_state.get("registration_state") is None
     assert not result.images
     assert result.content
 
 
-def test_complete_registration_names_paddocks(fake_overview_image):
+def test_start_registration_by_geojson_accepts_injected_run_input(fake_overview_image):
+    """Backends inject the complete Input as the reserved `run_input` param."""
     run_context = _context()
-    property_tools.start_registration_by_geojson(
-        run_context=run_context, files=[_geojson_file(_multi_polygon_geojson())]
+
+    result = property_tools.start_registration_by_geojson(
+        run_context=run_context,
+        run_input=Input(geo=_geo_input(_multi_polygon_geojson())),
     )
+
+    assert run_context.session_state["registration_state"] == "pending"
+    assert len(run_context.session_state["pending_paddocks"]) == 2
+    assert result.images
+
+
+def test_start_registration_by_geojson_accepts_pasted_geojson(fake_overview_image):
+    geo = _geo_input(_multi_polygon_geojson())
+    geo.source = "text"
+    geo.filename = None
+    run_context = _context(geo)
+
+    result = property_tools.start_registration_by_geojson(run_context=run_context)
+
+    assert run_context.session_state["registration_state"] == "pending"
+    assert len(run_context.session_state["pending_paddocks"]) == 2
+    assert result.images
+
+
+def test_complete_registration_names_paddocks(fake_overview_image):
+    run_context = _context(_geo_input(_multi_polygon_geojson()))
+    property_tools.start_registration_by_geojson(run_context=run_context)
 
     property_tools.complete_registration(
         run_context=run_context, name="Fazenda Primavera"
@@ -169,10 +190,8 @@ def test_complete_registration_names_paddocks(fake_overview_image):
 
 
 def test_cancel_registration_clears_pending_paddocks(fake_overview_image):
-    run_context = _context()
-    property_tools.start_registration_by_geojson(
-        run_context=run_context, files=[_geojson_file(_multi_polygon_geojson())]
-    )
+    run_context = _context(_geo_input(_multi_polygon_geojson()))
+    property_tools.start_registration_by_geojson(run_context=run_context)
 
     property_tools.cancel_registration(run_context=run_context)
 
@@ -196,3 +215,85 @@ def test_paddock_centroid_supports_polygons_with_holes():
 
     assert 0 <= lat <= 10
     assert 0 <= lon <= 10
+
+
+def test_property_overview_image_passes_paddock_coords_unwrapped(monkeypatch):
+    """Regression: paddock coords already use MultiPolygon nesting.
+
+    ``retrieve_property_overview_image`` used to wrap them in one extra list
+    (``[coords]``), which ``draw_outline`` then misread as a list of rings and
+    forwarded to pyproj as lists of lists ("must be real number, not list").
+    """
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from domain.services.geospatial import gee, raster_layers, raster_render
+    from domain.services.geospatial.xee_grid import RasterGrid
+
+    property_coords = [
+        [[[0.0, 0.0], [0.0, 10.0], [10.0, 10.0], [10.0, 0.0], [0.0, 0.0]]]
+    ]
+    paddock_coords = [
+        [[[[0.0, 0.0], [0.0, 5.0], [5.0, 5.0], [5.0, 0.0], [0.0, 0.0]]]],
+        [[[[5.0, 5.0], [5.0, 10.0], [10.0, 10.0], [10.0, 5.0], [5.0, 5.0]]]],
+    ]
+
+    grid = RasterGrid(
+        crs="EPSG:4326",
+        transform=(1.0, 0.0, 0.0, 0.0, -1.0, 10.0),
+        width=16,
+        height=16,
+        scale=10,
+    )
+
+    class FakeRegion:
+        def buffer(self, _meters):
+            return self
+
+        def bounds(self):
+            return self
+
+        def coordinates(self):
+            return SimpleNamespace(
+                getInfo=lambda: [
+                    [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]
+                ]
+            )
+
+    captured = []
+
+    def fake_draw_outline(image, coords, _grid, **kwargs):
+        captured.append(coords)
+        return image
+
+    monkeypatch.setattr(
+        gee,
+        "ee",
+        SimpleNamespace(
+            EEException=Exception,
+            Geometry=SimpleNamespace(MultiPolygon=lambda _coords: FakeRegion()),
+        ),
+    )
+    monkeypatch.setattr(gee, "grid_for_roi", lambda *_a, **_k: grid)
+    monkeypatch.setattr(raster_layers, "feature_key_from_coords", lambda *_a, **_k: "key")
+    monkeypatch.setattr(
+        raster_layers,
+        "get_base_raster",
+        lambda **_k: np.zeros((16, 16, 3), dtype=np.uint8),
+    )
+    monkeypatch.setattr(raster_render, "resize_map", lambda image, _dim, **_k: image)
+    monkeypatch.setattr(raster_render, "grid_for_image_size", lambda _grid, _size: grid)
+    monkeypatch.setattr(raster_render, "draw_outline", fake_draw_outline)
+    monkeypatch.setattr(gee, "_draw_paddock_labels", lambda image, _bounds, _labels: image)
+
+    paddocks = [
+        (coords, f"Paddock_{index}")
+        for index, coords in enumerate(paddock_coords, start=1)
+    ]
+
+    image = gee.retrieve_property_overview_image(property_coords, paddocks=paddocks)
+
+    assert image.size == (16, 16)
+    # The exact MultiPolygon nesting must reach draw_outline, not [coords].
+    assert captured == paddock_coords

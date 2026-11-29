@@ -320,7 +320,7 @@ def retrieve_property_overview_image(
         if paddocks:
             for coords, _label in paddocks:
                 img_pil = raster_render.draw_outline(
-                    img_pil, [coords], outline_grid, width=3
+                    img_pil, coords, outline_grid, width=3
                 )
         else:
             img_pil = raster_render.draw_outline(

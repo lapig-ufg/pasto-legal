@@ -5,7 +5,7 @@ from typing import List, Optional
 from semente.context import Context as RunContext
 from semente import tool
 from semente import ToolResult
-from semente import File, Image
+from semente import Image, Input
 from semente.logging import log_debug, log_warning, log_error
 
 from domain.services.geospatial.sicar import (
@@ -32,21 +32,6 @@ _DEFAULT_RADIUS_METERS = 200
 
 def _unexpected_error(error: Exception) -> str:
     return f"Erro inesperado: {error}."
-
-
-def _first_geojson_bytes(files: Optional[List[File]]) -> Optional[bytes]:
-    """
-    Returns the content of the first GeoJSON file attached to the conversation
-    (``format == "geojson"``), or None when there is none.
-
-    The input step converts every supported geospatial document (shapefile
-    .zip/.rar, KMZ, KML, GeoJSON) to GeoJSON and attaches it as a .json file;
-    the framework injects those files into the ``files`` parameter.
-    """
-    for file in files or []:
-        if getattr(file, "format", None) == "geojson" and file.content:
-            return file.content
-    return None
 
 
 def _register_buffer_candidate(
@@ -195,42 +180,48 @@ def start_registration_by_coordinate(run_context: RunContext, latitude: float, l
 @tool()
 def start_registration_by_geojson(
     run_context: RunContext,
-    files: Optional[List[File]] = None,
+    run_input: Optional[Input] = None,
 ):
     """
-    Inicia o registro de uma nova propriedade rural a partir de um arquivo
-    geoespacial enviado pelo usuário (shapefile .zip/.rar, KMZ, KML ou GeoJSON),
-    que foi convertido para GeoJSON e anexado à conversa como um arquivo .json.
+    Inicia o registro de uma nova propriedade rural a partir de um dado
+    geoespacial enviado pelo usuário (shapefile .zip/.rar, KMZ, KML ou GeoJSON)
+    ou colado diretamente na mensagem.
 
-    Use esta ferramenta quando o usuário enviar um arquivo de mapa com os
-    limites da propriedade (ou dos piquetes).
+    O sistema converte o arquivo para um GeoInput — um objeto GeoJSON já
+    normalizado — e o disponibiliza nesta execução. Use esta ferramenta quando
+    o usuário enviar um mapa com os limites da propriedade (ou dos piquetes).
 
-    IMPORTANTE: NÃO copie nem passe o conteúdo do arquivo .json. O sistema lê
-    o arquivo anexado automaticamente. Apenas chame a ferramenta sem argumentos.
+    IMPORTANTE: NÃO copie nem passe o conteúdo do GeoJSON. O sistema lê o dado
+    geoespacial automaticamente. Apenas chame a ferramenta sem argumentos.
 
     Returns:
         ToolResult: Resultado contendo imagem e instruções para o próximo passo.
     """
     log_debug("start_registration_by_geojson")
 
-    content = _first_geojson_bytes(files)
-    if content is None:
-        log_warning("start_registration_by_geojson chamado sem arquivo geoespacial anexado")
+    effective_input = (
+        run_input if run_input is not None else getattr(run_context, "input", None)
+    )
+    geo = getattr(effective_input, "geo", None)
+
+    if geo is None or not getattr(geo, "geojson", None):
+        log_warning("start_registration_by_geojson chamado sem GeoInput")
         return ToolResult(
             content=(
-                "Peça desculpas e informe que não encontrou nenhum arquivo "
-                "geoespacial anexado.\nPeça ao usuário que envie o arquivo novamente "
-                "(shapefile .zip/.rar, KMZ, KML ou GeoJSON)."
+                "Peça desculpas e informe que não encontrou nenhum dado "
+                "geoespacial nesta mensagem.\nPeça ao usuário que envie o arquivo "
+                "novamente (shapefile .zip/.rar, KMZ, KML ou GeoJSON) ou cole o "
+                "GeoJSON diretamente no chat."
             )
         )
 
     try:
-        property_feature, paddocks = build_features_from_geojson(content)
+        property_feature, paddocks = build_features_from_geojson(geo.geojson)
     except GeoFileError as e:
         log_warning(f"start_registration_by_geojson: geojson inválido - {e}")
         return ToolResult(
             content=(
-                "Peça desculpas e informe que não foi possível interpretar o arquivo "
+                "Peça desculpas e informe que não foi possível interpretar o dado "
                 "geoespacial enviado.\nPeça ao usuário que confira o arquivo e envie "
                 "novamente (shapefile .zip/.rar, KMZ, KML ou GeoJSON)."
             )
@@ -255,7 +246,10 @@ def start_registration_by_geojson(
             paddocks_text = ", ".join(paddock.feature_id for paddock in paddocks)
             result_text = f"{result_text}\nPiquetes identificados: {paddocks_text}"
 
-        log_debug(f"start_registration_by_geojson: propriedade gerada ({property_feature.id}, {len(paddocks)} piquetes)")
+        log_debug(
+            "start_registration_by_geojson: propriedade gerada "
+            f"({property_feature.id}, {len(paddocks)} piquetes, geo={geo.id})"
+        )
         return ToolResult(
             content=(
                 "Pergunte ao usuário se a propriedade delimitada na imagem é a "
