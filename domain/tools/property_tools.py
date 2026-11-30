@@ -109,7 +109,7 @@ def _register_buffer_candidate(
 
         imgs = retrieve_feature_images(buffer_area.get_coords())
 
-        img = imgs[0]
+        img = _build_registration_image(imgs)
 
         buffer_stream = BytesIO()
         img.save(buffer_stream, format="PNG")
@@ -122,6 +122,19 @@ def _register_buffer_candidate(
     except Exception as e:
         log_error(f"_register_buffer_candidate: {e}")
         raise
+
+
+def _build_registration_image(images: list):
+    """
+    Builds the image shown during property registration confirmation.
+
+    The behavior is the same for every registration method: a single image is
+    returned untouched (no index label), while multiple images are stacked into
+    a vertical mosaic where each one is labeled with its index.
+    """
+    if len(images) == 1:
+        return images[0]
+    return create_vertical_mosaic(images)
 
 
 def _validate_buffer_radius(radius: int) -> ToolResult | None:
@@ -187,7 +200,7 @@ def start_registration_by_coordinate(run_context: RunContext, latitude: float, l
         imgs = retrieve_feature_images([prop.get_coords()[0] for prop in properties])
 
         if len(properties) == 1:
-            img = imgs[0]
+            img = _build_registration_image(imgs)
 
             buffer = BytesIO()
             img.save(buffer, format="PNG")
@@ -208,7 +221,7 @@ def start_registration_by_coordinate(run_context: RunContext, latitude: float, l
                 )
 
         else:
-            mosaic = create_vertical_mosaic(imgs)
+            mosaic = _build_registration_image(imgs)
 
             buffer = BytesIO()
             mosaic.save(buffer, format="PNG")
@@ -385,10 +398,10 @@ def start_registration_by_car(run_context: RunContext, car_codes: List[str]):
 
         imgs = retrieve_feature_images(_property.get_coords())
 
-        mosaic = create_vertical_mosaic(imgs)
+        image = _build_registration_image(imgs)
 
         buffer = BytesIO()
-        mosaic.save(buffer, format="PNG")
+        image.save(buffer, format="PNG")
 
         run_context.session_state["candidate_properties"] = [_property.model_dump()]
 
@@ -588,7 +601,7 @@ def start_registration_by_url(run_context: RunContext, url: str) -> ToolResult:
         imgs = retrieve_feature_images([prop.get_coords()[0] for prop in properties])
 
         if len(properties) == 1:
-            img = imgs[0]
+            img = _build_registration_image(imgs)
 
             buffer = BytesIO()
             img.save(buffer, format="PNG")
@@ -609,7 +622,7 @@ def start_registration_by_url(run_context: RunContext, url: str) -> ToolResult:
                 )
 
         else:
-            mosaic = create_vertical_mosaic(imgs)
+            mosaic = _build_registration_image(imgs)
 
             buffer = BytesIO()
             mosaic.save(buffer, format="PNG")
