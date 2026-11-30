@@ -161,6 +161,8 @@ def test_start_registration_by_geojson_accepts_pasted_geojson(fake_overview_imag
 def test_complete_registration_names_paddocks(fake_overview_image):
     run_context = _context(_geo_input(_multi_polygon_geojson()))
     property_tools.start_registration_by_geojson(run_context=run_context)
+    # The user confirmed the image and is now naming the property.
+    run_context.session_state["registration_state"] = "final"
 
     property_tools.complete_registration(
         run_context=run_context, name="Fazenda Primavera"

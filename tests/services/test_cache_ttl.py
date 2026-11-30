@@ -139,3 +139,42 @@ def test_unsafe_app_version_is_ignored(monkeypatch):
     monkeypatch.setenv("APP_VERSION", "../../etc")
 
     assert pasture_cache._resolve_app_version() == "dev"
+
+
+def test_s3_filesystem_is_reused_for_the_process(monkeypatch):
+    created = []
+
+    class _FakeS3FileSystem:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+
+    monkeypatch.setattr(pasture_cache.s3fs, "S3FileSystem", _FakeS3FileSystem)
+    monkeypatch.setattr(pasture_cache, "_s3_filesystem_instance", None)
+    monkeypatch.setattr(pasture_cache, "_s3_filesystem_pid", None)
+    monkeypatch.setattr(pasture_cache, "_s3_storage_options", lambda: {"key": "k"})
+
+    first = pasture_cache._s3_filesystem()
+    second = pasture_cache._s3_filesystem()
+
+    assert first is second
+    assert len(created) == 1
+
+
+def test_s3_filesystem_is_recreated_after_fork(monkeypatch):
+    created = []
+
+    class _FakeS3FileSystem:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+
+    monkeypatch.setattr(pasture_cache.s3fs, "S3FileSystem", _FakeS3FileSystem)
+    monkeypatch.setattr(pasture_cache, "_s3_filesystem_instance", None)
+    monkeypatch.setattr(pasture_cache, "_s3_filesystem_pid", None)
+    monkeypatch.setattr(pasture_cache, "_s3_storage_options", lambda: {"key": "k"})
+
+    first = pasture_cache._s3_filesystem()
+    monkeypatch.setattr(pasture_cache.os, "getpid", lambda: 999999)
+    second = pasture_cache._s3_filesystem()
+
+    assert first is not second
+    assert len(created) == 2

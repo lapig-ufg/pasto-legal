@@ -109,27 +109,46 @@ def _project_ring(ring: Iterable[Sequence[float]], grid: RasterGrid) -> List[Tup
     return list(zip(columns.tolist(), rows.tolist()))
 
 
-def _iter_polygons(coords):
-    """Yields polygons from either Polygon or MultiPolygon coordinate nesting.
+def _coord_depth(value) -> int:
+    """Number of list levels until the first non-list leaf.
 
-    Earth Engine simplifies a single-polygon MultiPolygon back to a Polygon, so
-    ``geometry.coordinates().getInfo()`` may return either:
-        Polygon:      [ring, ...]
-        MultiPolygon: [[ring, ...], ...]
+    A point has depth 1, a ring 2, a Polygon 3 and a MultiPolygon 4. The
+    extra level produced by callers that wrap a MultiPolygon in another list
+    is depth 5 and is normalised below.
+    """
+    depth = 0
+    while isinstance(value, (list, tuple)) and value:
+        depth += 1
+        value = value[0]
+    return depth
+
+
+def _iter_polygons(coords):
+    """Yields polygons from Polygon, MultiPolygon or accidentally wrapped input.
+
+    ``draw_outline`` is called from several places (SICAR, buffers, GeoJSON
+    files, analysis images). A double-wrapped MultiPolygon used to reach
+    pyproj as ``[[[ring]]]`` and crash with "must be real number, not list".
+    Normalising by coordinate depth instead of the previous
+    ``isinstance(probe[0][0], ...)`` heuristic makes every nesting safe.
     """
     if not coords:
         return
 
-    probe = coords[0]
-    if not probe or not probe[0]:
-        return
+    depth = _coord_depth(coords)
 
-    # Polygon: coords[0][0] is a point ([x, y]), so its first element is numeric.
-    if isinstance(probe[0][0], (int, float)):
+    # Unwrap accidental extra levels (e.g. ``[[multi_polygon]]``).
+    while depth > 4 and isinstance(coords[0], (list, tuple)):
+        coords = coords[0]
+        depth = _coord_depth(coords)
+
+    if depth == 4:  # MultiPolygon: list of polygons
+        yield from coords
+    elif depth == 3:  # Polygon: list of rings
         yield coords
-        return
-
-    yield from coords
+    elif depth == 2:  # single ring
+        yield [coords]
+    # depth <= 1 (a point or empty input) has nothing to draw.
 
 
 def draw_outline(

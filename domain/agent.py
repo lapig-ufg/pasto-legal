@@ -30,6 +30,9 @@ from domain.tools.analysis_tools import (
     get_topographic_stats,
 )
 from domain.tools.property_tools import (
+    _REGISTRATION_RUN_ID,
+    _REGISTRATION_STARTED,
+    _clear_registration_state,
     cancel_registration,
     complete_registration,
     confirm_car_selection,
@@ -82,9 +85,49 @@ _ANALYST_TOOLS = [
 ]
 
 
+def _has_new_geo(run_context: RunContext) -> bool:
+    """Whether the current run carries a geospatial input (file or pasted)."""
+    return getattr(getattr(run_context, "input", None), "geo", None) is not None
+
+
+def _registration_started_this_turn(run_context: RunContext) -> bool:
+    """Whether a registration-start tool already ran in this Agno run.
+
+    The flag is tagged with the run id so it is automatically ignored on the
+    next user turn (Agno creates a new run id). This is what stops a model from
+    chaining start -> confirm -> complete in a single run.
+    """
+    state = run_context.session_state or {}
+    if not state.get(_REGISTRATION_STARTED):
+        return False
+
+    run_id = getattr(run_context, "run_id", None)
+    flag_run_id = state.get(_REGISTRATION_RUN_ID)
+    if run_id is not None and flag_run_id is not None and run_id != flag_run_id:
+        state.pop(_REGISTRATION_STARTED, None)
+        state.pop(_REGISTRATION_RUN_ID, None)
+        return False
+    return True
+
+
 def get_tools(run_context: RunContext):
     session_state = run_context.session_state
+
+    # A start tool already produced the candidate/image in this run. The only
+    # valid next step is the assistant asking for confirmation; no
+    # confirmation/completion tool may be exposed in the same run.
+    if _registration_started_this_turn(run_context):
+        return [generate_speech]
+
     registration_state = session_state.get("registration_state", None)
+
+    # A new geospatial input always starts a fresh registration, even when a
+    # previous pending/final state survived in the session. Keeping the
+    # default tool set (and forcing the start tool) prevents the model from
+    # completing an old/stale candidate with the new file's name.
+    if _has_new_geo(run_context):
+        _clear_registration_state(session_state)
+        registration_state = None
 
     tools = [generate_speech]
 
@@ -100,9 +143,10 @@ def get_tools(run_context: RunContext):
         # Cenário A: Apenas 1 propriedade encontrada para confirmação
         if len(candidate_properties) == 1:
             tools.extend([confirm_car_selection, cancel_registration])
-
-        # Cenário B: Múltiplas propriedades encontradas (Usuário precisa escolher)
-        tools.extend([select_car_from_list, cancel_registration])
+        else:
+            # Cenário B: Múltiplas propriedades (o usuário precisa escolher).
+            # `select_car_from_list` is only meaningful with more than one.
+            tools.extend([select_car_from_list, cancel_registration])
 
     # ==========================================
     # ESTADO: FINAL (Definição de Nome customizado)
@@ -157,6 +201,11 @@ def get_instructions(run_context: RunContext) -> str:
     session_state = run_context.session_state or {}
     registration_state = session_state.get("registration_state", None)
     ctx_blocks = context_blocks(session_state)
+
+    # A new geospatial input must start the registration flow, not continue
+    # an old pending/final candidate left by a previous attempt.
+    if _has_new_geo(run_context) and not _registration_started_this_turn(run_context):
+        registration_state = None
 
     # ==========================================
     # ESTADO: PENDING (Confirmação ou Seleção)

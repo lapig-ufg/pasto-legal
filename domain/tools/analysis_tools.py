@@ -11,6 +11,8 @@ from semente.context import Context as RunContext
 from semente import File, Image, Video
 from semente.logging import log_debug, log_warning, log_error
 
+from tool_errors import record_tool_error
+
 from semente.hooks.tool_hooks import validate_state_hook
 
 from domain.services.video import gif_bytes_to_mp4_bytes
@@ -54,7 +56,9 @@ def _feature_not_found(feature_id: str) -> str:
 
 
 def _unexpected_error(error: Exception) -> str:
-    return f"Erro inesperado: {error}."
+    message = f"Não foi possível concluir a operação: {error}."
+    record_tool_error(message)
+    return message
 
 
 @tool(tool_hooks=[_require_registered_property])
@@ -91,7 +95,7 @@ def generate_property_image(run_context: RunContext, feature_id: str) -> ToolRes
 
     except Exception as e:
         log_error(f"generate_property_image: {e}")
-        return ToolResult(content=f"Erro ao gerar imagem: {e}.")
+        return ToolResult(content=_unexpected_error(e))
 
 
 @tool(tool_hooks=[_require_registered_property])

@@ -8,6 +8,8 @@ from semente import ToolResult
 from semente import Image, Input
 from semente.logging import log_debug, log_warning, log_error
 
+from tool_errors import record_tool_error
+
 from domain.services.geospatial.sicar import (
     fetch_property_by_car,
     fetch_property_by_coordinates,
@@ -29,9 +31,60 @@ _MIN_RADIUS_METERS = 50
 _MAX_RADIUS_METERS = 1000
 _DEFAULT_RADIUS_METERS = 200
 
+# One registration step per user turn: after a start tool succeeds, the agent
+# must only ask the confirmation question, never auto-confirm/complete in the
+# same run. The run id identifies the current Agno run so the flag is cleared
+# on the next user turn.
+_REGISTRATION_STARTED = "_registration_started_this_turn"
+_REGISTRATION_RUN_ID = "_registration_run_id"
+
+
+def _fail(message: str) -> ToolResult:
+    """Return a user-facing failure and let the harness override the reply."""
+    record_tool_error(message)
+    return ToolResult(content=message)
+
 
 def _unexpected_error(error: Exception) -> str:
-    return f"Erro inesperado: {error}."
+    message = f"Não foi possível concluir a operação: {error}."
+    record_tool_error(message)
+    return message
+
+
+def _clear_registration_state(session_state: dict) -> None:
+    session_state.pop("registration_state", None)
+    session_state.pop("candidate_properties", None)
+    session_state.pop("pending_paddocks", None)
+
+
+def _mark_registration_started(run_context: RunContext) -> None:
+    run_context.session_state[_REGISTRATION_STARTED] = True
+    run_id = getattr(run_context, "run_id", None)
+    if run_id is not None:
+        run_context.session_state[_REGISTRATION_RUN_ID] = run_id
+
+
+def _registration_guard(
+    run_context: RunContext, expected_state: str
+) -> Optional[ToolResult]:
+    """Reject out-of-order confirmation/completion calls.
+
+    Without this, a stale ``candidate_properties`` from an earlier attempt (or
+    a model that skips the confirmation step) can reach
+    ``_persist_registration`` and answer "registered successfully".
+    """
+    state = run_context.session_state.get("registration_state")
+    candidates = run_context.session_state.get("candidate_properties") or []
+    if state != expected_state or not candidates:
+        if expected_state == "pending":
+            return _fail(
+                "Não há propriedade pendente de confirmação. "
+                "Inicie um novo cadastro primeiro."
+            )
+        return _fail(
+            "Nenhum cadastro pendente de nome. Inicie um novo cadastro primeiro."
+        )
+    return None
 
 
 def _register_buffer_candidate(
@@ -56,14 +109,14 @@ def _register_buffer_candidate(
 
         imgs = retrieve_feature_images(buffer_area.get_coords())
 
-        run_context.session_state["candidate_properties"] = [buffer_area.model_dump()]
-
-        run_context.session_state["registration_state"] = "pending"
-
         img = imgs[0]
 
         buffer_stream = BytesIO()
         img.save(buffer_stream, format="PNG")
+
+        run_context.session_state["candidate_properties"] = [buffer_area.model_dump()]
+        run_context.session_state["registration_state"] = "pending"
+        _mark_registration_started(run_context)
 
         return buffer_area, buffer_stream.getvalue()
     except Exception as e:
@@ -102,6 +155,7 @@ def start_registration_by_coordinate(run_context: RunContext, latitude: float, l
         ToolResult: Resultado da busca contendo imagem e instruções para o próximo passo.
     """
     log_debug(f"start_registration_by_coordinate: lat={latitude}, lon={longitude}")
+    _clear_registration_state(run_context.session_state)
     try:
         properties = fetch_property_by_coordinates(latitude=latitude, longitude=longitude)
 
@@ -132,15 +186,15 @@ def start_registration_by_coordinate(run_context: RunContext, latitude: float, l
 
         imgs = retrieve_feature_images([prop.get_coords()[0] for prop in properties])
 
-        run_context.session_state["candidate_properties"] = [prop.model_dump() for prop in properties]
-
-        run_context.session_state["registration_state"] = "pending"
-
         if len(properties) == 1:
             img = imgs[0]
 
             buffer = BytesIO()
             img.save(buffer, format="PNG")
+
+            run_context.session_state["candidate_properties"] = [properties[0].model_dump()]
+            run_context.session_state["registration_state"] = "pending"
+            _mark_registration_started(run_context)
 
             result_text = f"> {properties[0].describe()}"
 
@@ -158,6 +212,12 @@ def start_registration_by_coordinate(run_context: RunContext, latitude: float, l
 
             buffer = BytesIO()
             mosaic.save(buffer, format="PNG")
+
+            run_context.session_state["candidate_properties"] = [
+                prop.model_dump() for prop in properties
+            ]
+            run_context.session_state["registration_state"] = "pending"
+            _mark_registration_started(run_context)
 
             options_text = []
             for index, prop in enumerate(properties):
@@ -215,6 +275,10 @@ def start_registration_by_geojson(
             )
         )
 
+    # Starting a new registration discards any previous pending candidate, so
+    # a failed start can never leave a stale candidate to be completed later.
+    _clear_registration_state(run_context.session_state)
+
     try:
         property_feature, paddocks = build_features_from_geojson(geo.geojson)
     except GeoFileError as e:
@@ -240,6 +304,7 @@ def start_registration_by_geojson(
         run_context.session_state["candidate_properties"] = [property_feature.model_dump()]
         run_context.session_state["pending_paddocks"] = [paddock.model_dump() for paddock in paddocks]
         run_context.session_state["registration_state"] = "pending"
+        _mark_registration_started(run_context)
 
         result_text = f"> {property_feature.describe()}"
         if paddocks:
@@ -297,6 +362,8 @@ def start_registration_by_car(run_context: RunContext, car_codes: List[str]):
                 ),
             )
 
+        _clear_registration_state(run_context.session_state)
+
         properties = fetch_property_by_car(car_codes=car_codes)
 
         if not properties:
@@ -316,8 +383,6 @@ def start_registration_by_car(run_context: RunContext, car_codes: List[str]):
 
         _property = Feature.unify(properties)
 
-        run_context.session_state["candidate_properties"] = [_property.model_dump()]
-
         imgs = retrieve_feature_images(_property.get_coords())
 
         mosaic = create_vertical_mosaic(imgs)
@@ -325,9 +390,12 @@ def start_registration_by_car(run_context: RunContext, car_codes: List[str]):
         buffer = BytesIO()
         mosaic.save(buffer, format="PNG")
 
+        run_context.session_state["candidate_properties"] = [_property.model_dump()]
+
         result_text = f"  > {_property.describe()}"
 
         run_context.session_state["registration_state"] = "pending"
+        _mark_registration_started(run_context)
 
         if len(properties) == 1:
             log_debug(f"start_registration_by_car: 1 propriedade encontrada ({_property.get_metadata('car_code')})")
@@ -381,6 +449,7 @@ def start_buffer_registration_by_coordinate(run_context: RunContext, latitude: f
         if invalid_radius is not None:
             return invalid_radius
 
+        _clear_registration_state(run_context.session_state)
         buffer_area, img_bytes = _register_buffer_candidate(run_context, latitude=latitude, longitude=longitude, radius=radius)
 
         result_text = f"> {buffer_area.describe()}"
@@ -439,6 +508,7 @@ def start_buffer_registration_by_url(run_context: RunContext, url: str, radius: 
         log_error(f"start_buffer_registration_by_url (url parse): {error}")
         return ToolResult(content=_unexpected_error(error))
 
+    _clear_registration_state(run_context.session_state)
     try:
         buffer_area, img_bytes = _register_buffer_candidate(run_context, latitude=latitude, longitude=longitude, radius=radius)
 
@@ -488,6 +558,7 @@ def start_registration_by_url(run_context: RunContext, url: str) -> ToolResult:
         log_error(f"start_registration_by_url (url parse): {error}")
         return ToolResult(content=_unexpected_error(error))
 
+    _clear_registration_state(run_context.session_state)
     try:
         properties = fetch_property_by_coordinates(latitude=latitude, longitude=longitude)
 
@@ -516,15 +587,15 @@ def start_registration_by_url(run_context: RunContext, url: str) -> ToolResult:
 
         imgs = retrieve_feature_images([prop.get_coords()[0] for prop in properties])
 
-        run_context.session_state["candidate_properties"] = [prop.model_dump() for prop in properties]
-
-        run_context.session_state["registration_state"] = "pending"
-
         if len(properties) == 1:
             img = imgs[0]
 
             buffer = BytesIO()
             img.save(buffer, format="PNG")
+
+            run_context.session_state["candidate_properties"] = [properties[0].model_dump()]
+            run_context.session_state["registration_state"] = "pending"
+            _mark_registration_started(run_context)
 
             result_text = f"> {properties[0].describe()}"
 
@@ -542,6 +613,12 @@ def start_registration_by_url(run_context: RunContext, url: str) -> ToolResult:
 
             buffer = BytesIO()
             mosaic.save(buffer, format="PNG")
+
+            run_context.session_state["candidate_properties"] = [
+                prop.model_dump() for prop in properties
+            ]
+            run_context.session_state["registration_state"] = "pending"
+            _mark_registration_started(run_context)
 
             options_text = []
             for index, prop in enumerate(properties):
@@ -573,6 +650,10 @@ def select_car_from_list(run_context: RunContext, selection: int):
     """
     log_debug(f"select_car_from_list: selection={selection}")
     try:
+        guard = _registration_guard(run_context, "pending")
+        if guard is not None:
+            return guard
+
         candidate_properties = run_context.session_state.get('candidate_properties', None)
 
         if not candidate_properties:
@@ -625,6 +706,20 @@ def _persist_registration(run_context: RunContext, candidate_properties: list, n
 
     O id permanece estável (CAR/buffer); o nome vive em metadata['name'].
     """
+    if not candidate_properties:
+        return _fail(
+            "Nenhum cadastro pendente. Inicie um novo cadastro primeiro."
+        )
+
+    state = run_context.session_state.get("registration_state")
+    if state not in ("pending", "final"):
+        return _fail(
+            "Nenhum cadastro pendente. Inicie um novo cadastro primeiro."
+        )
+
+    if not name or not str(name).strip():
+        return _fail("Informe um nome para a propriedade para concluir o cadastro.")
+
     candidate = Feature.model_validate(candidate_properties[0])
     metadata = [entry for entry in candidate.metadata if entry.key != "name"]
     metadata.append(FeatureMetadata(key="name", value=name))
@@ -682,6 +777,10 @@ def confirm_car_selection(run_context: RunContext, name: Optional[str] = None):
     """
     log_debug(f"confirm_car_selection: name={name}")
     try:
+        guard = _registration_guard(run_context, "pending")
+        if guard is not None:
+            return guard
+
         candidate_properties = run_context.session_state.get('candidate_properties', None)
 
         if not candidate_properties:
@@ -727,6 +826,10 @@ def complete_registration(run_context: RunContext, name: str):
     """
     log_debug(f"complete_registration: name={name}")
     try:
+        guard = _registration_guard(run_context, "final")
+        if guard is not None:
+            return guard
+
         candidate_properties = run_context.session_state.get('candidate_properties', None)
         return _persist_registration(run_context, candidate_properties, name)
     except Exception as e:
@@ -772,9 +875,7 @@ def set_property_name(run_context: RunContext, feature_id: str, name: str):
         target = registered_features.find_by_any(feature_id)
         if target is None:
             log_warning(f"Propriedade não encontrada para renomear: {feature_id}")
-            return ToolResult(
-                content="Não foi possível registrar o nome da propriedade."
-            )
+            return _fail("Não foi possível registrar o nome da propriedade.")
 
         # The new name is stored as metadata; feature_id is stable.
         index = registered_features.features.index(target)

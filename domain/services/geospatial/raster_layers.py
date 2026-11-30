@@ -14,6 +14,8 @@ import ee
 import numpy as np
 import xarray as xr
 
+from semente.logging import log_warning
+
 from domain.services.geospatial.pasture_cache import (
     dataset_exists,
     load_dataset,
@@ -51,6 +53,23 @@ def _grid_attrs(grid: RasterGrid) -> dict:
     }
 
 
+def _cast_loaded_dataset(dataset: xr.Dataset, dtype: str) -> xr.Dataset:
+    """Cast data variables, filling NaN/inf before integer casts.
+
+    xee converts masked pixels to NaN. Casting NaN/inf straight to int16
+    emits "invalid value encountered in cast" and relies on the platform
+    sending NaN to the dtype minimum (which happens to be the mask sentinel).
+    Fill explicitly first.
+    """
+    target_dtype = np.dtype(dtype)
+    if np.issubdtype(target_dtype, np.integer):
+        fill_value = np.iinfo(target_dtype).min
+        for name, variable in dataset.data_vars.items():
+            if np.issubdtype(variable.dtype, np.floating):
+                dataset[name] = variable.where(np.isfinite(variable), fill_value)
+    return dataset.astype(dtype)
+
+
 def download_image_dataset(
     image: ee.Image,
     grid: RasterGrid,
@@ -76,7 +95,7 @@ def download_image_dataset(
     ).load()
 
     if dtype:
-        dataset = dataset.astype(dtype)
+        dataset = _cast_loaded_dataset(dataset, dtype)
 
     dataset.attrs.update(_grid_attrs(grid))
     dataset.attrs["generated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -92,12 +111,26 @@ def get_cached_layer_array(
     band_name: str,
 ) -> np.ndarray:
     """Reads a layer array from the cache, or downloads and stores it."""
+    dataset = None
     if dataset_exists(feature_key, key, kind=kind):
-        dataset = load_dataset(feature_key, key, kind=kind)
-    else:
+        try:
+            dataset = load_dataset(feature_key, key, kind=kind)
+        except Exception as error:
+            log_warning(
+                f"raster_layers: cache read failed for {kind}/{key}; "
+                f"regenerating ({error})"
+            )
+
+    if dataset is None:
         dataset = loader()
         dataset.attrs.update(_grid_attrs(grid))
-        save_dataset(feature_key, key, dataset, kind=kind)
+        try:
+            save_dataset(feature_key, key, dataset, kind=kind)
+        except Exception as error:
+            log_warning(
+                f"raster_layers: cache write failed for {kind}/{key}; "
+                f"continuing without cache ({error})"
+            )
 
     return clean_mask_values(dataset[band_name].isel(time=0).values)
 
@@ -126,11 +159,25 @@ def get_base_raster(
         )
         return download_image_dataset(base_image, grid)
 
+    dataset = None
     if dataset_exists(feature_key, key, kind="satellite"):
-        dataset = load_dataset(feature_key, key, kind="satellite")
-    else:
+        try:
+            dataset = load_dataset(feature_key, key, kind="satellite")
+        except Exception as error:
+            log_warning(
+                f"raster_layers: satellite cache read failed for {key}; "
+                f"regenerating ({error})"
+            )
+
+    if dataset is None:
         dataset = _loader()
-        save_dataset(feature_key, key, dataset, kind="satellite")
+        try:
+            save_dataset(feature_key, key, dataset, kind="satellite")
+        except Exception as error:
+            log_warning(
+                f"raster_layers: satellite cache write failed for {key}; "
+                f"continuing without cache ({error})"
+            )
 
     base_rgb = np.stack(
         [

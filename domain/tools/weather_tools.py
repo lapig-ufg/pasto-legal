@@ -12,6 +12,8 @@ from semente import ToolResult
 from semente.context import Context as RunContext
 from semente.logging import log_debug, log_warning, log_error
 
+from tool_errors import record_tool_error
+
 from domain.utils.feature_utils import resolve_feature
 from domain.schemas.feature import Feature
 from domain.services.geospatial.season_forecast import (
@@ -38,7 +40,9 @@ def _feature_not_found(feature_id: str) -> str:
 
 
 def _unexpected_error(error: Exception) -> str:
-    return f"Erro inesperado: {error}"
+    message = f"Não foi possível concluir a operação: {error}."
+    record_tool_error(message)
+    return message
 
 
 def _invalid_range(minimum: int, maximum: int, received: int) -> str:

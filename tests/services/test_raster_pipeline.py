@@ -1,5 +1,7 @@
 """Unit tests for the local raster cache/render pipeline (no Earth Engine)."""
 
+import warnings
+
 import numpy as np
 import pytest
 import xarray as xr
@@ -146,9 +148,45 @@ def test_draw_outline_accepts_polygon_and_multipolygon_coordinates():
     polygon_result = draw_outline(image.copy(), [ring], grid)
     # MultiPolygon nesting.
     multipolygon_result = draw_outline(image.copy(), [[ring]], grid)
+    # A single ring is also accepted.
+    ring_result = draw_outline(image.copy(), ring, grid)
+    # Regression: the old code wrapped paddock coords one extra level, which
+    # reached pyproj as [[[ring]]] and crashed with "must be real number".
+    double_wrapped_result = draw_outline(image.copy(), [[[ring]]], grid)
 
     assert polygon_result.size == (10, 10)
     assert multipolygon_result.size == (10, 10)
+    assert ring_result.size == (10, 10)
+    assert double_wrapped_result.size == (10, 10)
+
+
+def test_cast_loaded_dataset_fills_nan_and_inf_before_int_cast():
+    from domain.services.geospatial.raster_layers import _cast_loaded_dataset
+
+    dataset = xr.Dataset(
+        {
+            "pasto": (
+                ("time", "y", "x"),
+                np.array([[[1.0, np.nan], [np.inf, 0.0]]], dtype=np.float64),
+            )
+        },
+        coords={
+            "time": [np.datetime64("2000-01-01")],
+            "y": [0, 1],
+            "x": [0, 1],
+        },
+    )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        casted = _cast_loaded_dataset(dataset, "int16")
+
+    assert casted["pasto"].dtype == np.int16
+    np.testing.assert_array_equal(
+        casted["pasto"].values,
+        np.array([[[1, -32768], [-32768, 0]]], dtype=np.int16),
+    )
+    assert not caught
 
 
 def test_resample_nearest_copies_same_grid():

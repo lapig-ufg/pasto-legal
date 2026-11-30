@@ -51,7 +51,7 @@ def _context_with_pending(feature: Feature) -> StateContext:
     return StateContext(
         {
             "terms_accepted": True,
-            "registration_state": "pending",
+            "registration_state": "final",
             "candidate_properties": [feature.model_dump()],
         }
     )

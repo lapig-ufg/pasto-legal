@@ -34,7 +34,10 @@ def _candidate_property() -> dict:
 
 
 def test_confirm_car_selection_without_name_leaves_registration_pending_for_naming():
-    run_context = _context(candidate_properties=[_candidate_property()])
+    run_context = _context(
+        registration_state="pending",
+        candidate_properties=[_candidate_property()],
+    )
 
     property_tools.confirm_car_selection(run_context=run_context)
 
@@ -43,7 +46,10 @@ def test_confirm_car_selection_without_name_leaves_registration_pending_for_nami
 
 
 def test_confirm_car_selection_with_name_completes_registration_immediately():
-    run_context = _context(candidate_properties=[_candidate_property()])
+    run_context = _context(
+        registration_state="pending",
+        candidate_properties=[_candidate_property()],
+    )
 
     result = property_tools.confirm_car_selection(run_context=run_context, name="Fazenda Jaraguá")
 

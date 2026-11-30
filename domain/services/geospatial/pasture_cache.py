@@ -124,8 +124,36 @@ def _s3_storage_options() -> dict:
     }
 
 
+_s3_filesystem_lock = threading.Lock()
+_s3_filesystem_instance: Optional[s3fs.S3FileSystem] = None
+_s3_filesystem_pid: Optional[int] = None
+
+
 def _s3_filesystem() -> s3fs.S3FileSystem:
-    return s3fs.S3FileSystem(**_s3_storage_options())
+    """Return one process-wide S3 filesystem.
+
+    Creating a short-lived ``S3FileSystem`` per operation relies on s3fs's
+    ``weakref.finalize`` for cleanup. That finalizer schedules the aiobotocore
+    close on whatever loop happens to be running in the GC thread, which can
+    be a different loop than the one that created the client (FastAPI,
+    ``asyncio.to_thread``/Agno, zarr, fsspec). The result is the production
+    ``RuntimeError ... attached to a different loop``.
+
+    Keeping a strong reference for the process lifetime means the finalizer
+    runs at interpreter shutdown (no running loop) instead of in the middle of
+    a request. The PID check recreates the client after a fork.
+    """
+    global _s3_filesystem_instance, _s3_filesystem_pid
+
+    pid = os.getpid()
+    if _s3_filesystem_instance is None or _s3_filesystem_pid != pid:
+        with _s3_filesystem_lock:
+            if _s3_filesystem_instance is None or _s3_filesystem_pid != pid:
+                _s3_filesystem_instance = s3fs.S3FileSystem(
+                    **_s3_storage_options()
+                )
+                _s3_filesystem_pid = pid
+    return _s3_filesystem_instance
 
 
 def _write_marker(marker_path: str) -> None:
@@ -152,6 +180,11 @@ def _marker_created_at(marker_path: str) -> Optional[datetime.datetime]:
         else:
             payload = json.loads(Path(marker_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return None
+    except Exception as error:
+        # S3/botocore failures must not abort a cache lookup: treat the entry
+        # as stale and let the caller regenerate it.
+        log_warning(f"cache: could not read freshness marker {marker_path}: {error}")
         return None
 
     created = payload.get("created_at") if isinstance(payload, dict) else None
@@ -263,7 +296,11 @@ def dataset_exists(car_code: str, key: Union[str, int], kind: str = "pasture") -
     _start_cleanup_once()
 
     if config.APP_ENV in _S3_ENVS:
-        exists = _s3_filesystem().exists(zarr_path.removeprefix("s3://"))
+        try:
+            exists = _s3_filesystem().exists(zarr_path.removeprefix("s3://"))
+        except Exception as error:
+            log_warning(f"cache: S3 exists check failed for {zarr_path}: {error}")
+            return False
     else:
         exists = Path(zarr_path).exists()
 
@@ -276,8 +313,14 @@ def cache_exists(car_code: str, key: Union[str, int], kind: str = "pasture") -> 
     _start_cleanup_once()
 
     if config.APP_ENV in _S3_ENVS:
-        filesystem = _s3_filesystem()
-        exists = filesystem.exists(zarr_path.removeprefix("s3://")) and filesystem.exists(png_path)
+        try:
+            filesystem = _s3_filesystem()
+            exists = filesystem.exists(
+                zarr_path.removeprefix("s3://")
+            ) and filesystem.exists(png_path)
+        except Exception as error:
+            log_warning(f"cache: S3 exists check failed for {zarr_path}: {error}")
+            return False
     else:
         exists = Path(zarr_path).exists() and Path(png_path).exists()
 

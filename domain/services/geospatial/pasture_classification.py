@@ -348,7 +348,7 @@ def classify_pasture(roi: ee.Geometry, car_code: str, pred_year: int = None, tra
             collection, engine="ee", crs=crs, crs_transform=transform,
             shape_2d=(width, height), mask_and_scale=False, ee_mask_value=_MASK_VALUE,
         ).load()
-        dataset = dataset.fillna(_MASK_VALUE).astype("int16")
+        dataset = raster_layers._cast_loaded_dataset(dataset, "int16")
 
         pasto = dataset["pasto"].isel(time=0)
         area_ha = _area_ha_from_pasto(pasto)
