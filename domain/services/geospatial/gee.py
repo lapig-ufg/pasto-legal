@@ -47,7 +47,7 @@ _LABEL_FONT_PATH = "assets/fonts/DejaVuSans-Bold.ttf"
 
 _HIGHVOLUME_URL = "https://earthengine-highvolume.googleapis.com"
 
-_T2G_UGPP_ASSET = "projects/global-pasture-watch/assets/ggpp-10m/v1-beta/nrt"
+_T2G_UGPP_ASSET = "projects/wri-lcl-time2graze/assets/ugpp_prod_10m_v1"
 
 _BIOMASS_CACHE_VERSION = "v5"
 
