@@ -321,6 +321,7 @@ def test_get_biomass_applies_cached_pasture_mask(monkeypatch):
 
     assert result.period == "mensal"
     assert result.observation_year == 2025
+    assert result.observation_month == 8
     assert result.amount.value == pytest.approx(0.8)
 
 

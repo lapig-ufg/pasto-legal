@@ -1168,6 +1168,7 @@ def get_biomass(
                 biomass_value = float(np.nansum(masked) * pixel_area_ha)
                 return BiomassStats(
                     observation_year=target_year,
+                    observation_month=target_month,
                     period="mensal",
                     amount=Value(
                         value=biomass_value,
@@ -1251,7 +1252,7 @@ def get_biomass(
         biomass_value = stats.getInfo().get('tonC_hec', 0)
 
         return BiomassStats(
-            observation_year=target_year, period="mensal",
+            observation_year=target_year, observation_month=target_month, period="mensal",
             amount=Value(value=biomass_value, unity=f"tonelada(s) de matéria seca acumulada no mês de {month_dict[target_month]}"),
         )
 

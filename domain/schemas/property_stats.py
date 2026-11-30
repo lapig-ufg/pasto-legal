@@ -2,6 +2,22 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
+_MONTH_NAMES_PT = {
+    1: "Janeiro",
+    2: "Fevereiro",
+    3: "Março",
+    4: "Abril",
+    5: "Maio",
+    6: "Junho",
+    7: "Julho",
+    8: "Agosto",
+    9: "Setembro",
+    10: "Outubro",
+    11: "Novembro",
+    12: "Dezembro",
+}
+
+
 class Value(BaseModel):
     value: float = Field(..., description="Valor numérico absoluto da medida.")
     unity: str = Field(..., description="Unidade de medida padronizada.")
@@ -12,6 +28,12 @@ class Value(BaseModel):
 
 class BiomassStats(BaseModel):
     observation_year: int = Field(..., description="Ano de referência.")
+    observation_month: Optional[int] = Field(
+        None,
+        ge=1,
+        le=12,
+        description="Mês de referência da biomassa mensal (fonte T2G). `None` quando o valor é anual (fallback GPW).",
+    )
     period: Literal["mensal", "anual"] = Field(
         ...,
         description=(
@@ -23,12 +45,24 @@ class BiomassStats(BaseModel):
     )
     amount: Value = Field(..., description="Estimativa da massa biológica total acumulada na vegetação da área analisada.")
 
+    @property
+    def reference_period_label(self) -> str:
+        """Rótulo legível do período: 'mês de Setembro/2025' ou 'ano de 2025'."""
+        if self.period == "mensal":
+            if self.observation_month:
+                return f"mês de {_MONTH_NAMES_PT[self.observation_month]}/{self.observation_year}"
+            return "mês"
+        return f"ano de {self.observation_year}"
+
     def __str__(self) -> str:
-        aviso = " (⚠️ mensal — multiplique por 12 antes de usar em fórmulas anuais)" if self.period == "mensal" else " (já é o total do ano)"
+        if self.period == "mensal":
+            aviso = " (⚠️ mensal — multiplique por 12 antes de usar em fórmulas anuais)"
+        else:
+            aviso = " (já é o total do ano)"
         return (
             f"- Ano de Referência: {self.observation_year}\n"
             f"- Período de acumulação: {self.period}{aviso}\n"
-            f"- Estimativa de Massa Biológica Acumulada na Vegetação: {self.amount}"
+            f"- Estimativa de biomassa ({self.reference_period_label}): {self.amount}"
         )
 
 

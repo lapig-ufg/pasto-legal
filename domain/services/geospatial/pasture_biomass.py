@@ -165,7 +165,7 @@ def _render_history_chart(car_code: str, yearly_avg: Dict[int, float]) -> "PIL.I
     ax.set_xlabel("Ano")
     # "t/ha" sozinho não diz que é produtividade ANUAL (fluxo) — pode ser lido como
     # biomassa em pé (estoque), que é outra grandeza.
-    ax.set_ylabel("t MS/ha/ano (média da propriedade)")
+    ax.set_ylabel("t/ha/ano (média da propriedade)")
     ax.grid(alpha=0.3)
     fig.tight_layout()
 

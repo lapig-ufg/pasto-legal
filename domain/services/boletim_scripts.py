@@ -79,13 +79,22 @@ def _municipio_uf(rural_property: Feature) -> str:
     return municipio or ""
 
 
-def _rows_with_percentage(pairs: List[Tuple[str, Value]]) -> List[List[str]]:
-    """Linhas [rótulo, área, percentual] — percentual relativo à soma das próprias linhas da tabela."""
+def _rows_with_percentage(pairs: List[Tuple[str, Value]], total_area: Optional[float] = None) -> List[List[str]]:
+    """Linhas [rótulo, área, percentual] — percentual relativo à soma das próprias linhas da tabela.
+
+    Quando `total_area` é informado, a área de cada linha é recalculada a partir do
+    percentual (que continua baseado na soma das linhas) multiplicado por esse total.
+    """
     total = sum(value.value for _, value in pairs)
     rows = []
     for label, value in pairs:
-        pct = (value.value / total * 100) if total else 0.0
-        rows.append([label, str(value), f"{pct:.0f}%"])
+        pct = (value.value / total) if total else 0.0
+        if total_area is not None:
+            amount = Value(value=round(pct * total_area, 2), unity=value.unity)
+            area_text = str(amount)
+        else:
+            area_text = str(value)
+        rows.append([label, area_text, f"{pct * 100:.0f}%"])
     return rows
 
 
@@ -125,13 +134,34 @@ def generate_boletim_diagnostic(pasture_stats: Optional[PastureStats], soil_stat
         return None
 
 
-def _build_age_blocks(pasture_stats: Optional[PastureStats]) -> List[Flowable]:
+def _pasture_area_from_lulc(pasture_stats: Optional[PastureStats]) -> Optional[float]:
+    """Área de pastagem do LULC (MapBiomas) — fallback quando a classificação on-the-fly não está disponível."""
+    if pasture_stats and pasture_stats.lulc_stats:
+        pasture_entry = next(
+            (item for item in pasture_stats.lulc_stats.data if item.lulc_class == "Pastagem"),
+            None,
+        )
+        if pasture_entry:
+            return pasture_entry.amount.value
+    return None
+
+
+def _build_age_blocks(
+    pasture_stats: Optional[PastureStats],
+    pasture_area_ha: Optional[float] = None,
+) -> List[Flowable]:
     blocks: List[Flowable] = [pdf.subsection_title("Idade da Pastagem")]
     if pasture_stats and pasture_stats.age_stats and pasture_stats.age_stats.data:
         blocks.append(pdf.placeholder_note(f"Ano de referência: {pasture_stats.age_stats.observation_year}."))
+        total_area = pasture_area_ha
+        if total_area is None:
+            total_area = _pasture_area_from_lulc(pasture_stats)
         blocks.append(pdf.data_table(
             ["Faixa de Idade", "Área", "Percentual"],
-            _rows_with_percentage([(item.age, item.amount) for item in pasture_stats.age_stats.data]),
+            _rows_with_percentage(
+                [(item.age, item.amount) for item in pasture_stats.age_stats.data],
+                total_area=total_area,
+            ),
         ))
     else:
         blocks.append(pdf.placeholder_note("Dados de idade indisponíveis."))
@@ -156,9 +186,11 @@ def _build_biomass_blocks(pasture_stats: Optional[PastureStats]) -> List[Flowabl
         return [pdf.placeholder_note("Dados de biomassa indisponíveis para esta propriedade.")]
 
     biomass = pasture_stats.biomass_stats
+    label = f"Estimativa de biomassa ({biomass.reference_period_label})"
+
     return [pdf.key_value_table([
         ("Ano de referência", str(biomass.observation_year)),
-        ("Estimativa de biomassa", f"{biomass.amount.value:.1f} {biomass.amount.unity}"),
+        (label, f"{biomass.amount.value:.1f} {biomass.amount.unity}"),
     ])]
 
 
@@ -202,7 +234,7 @@ def _build_biomass_history_blocks(
     if latest_avg_t_ha is not None:
         blocks.append(pdf.spacer(2))
         blocks.append(pdf.key_value_table([
-            (f"Média em {history_end_year} (último ano disponível)", f"{latest_avg_t_ha:.2f} t MS/ha/ano"),
+            (f"Média em {history_end_year} (último ano disponível)", f"{latest_avg_t_ha:.2f} t/ha/ano"),
         ]))
 
     return blocks
@@ -266,6 +298,7 @@ def build_boletim_story(
     property_stats: PropertyStats,
     location_image_bytes: bytes,
     pasture_map_image_bytes: bytes,
+    pasture_area_ha: Optional[float] = None,
     biomass_map_image_bytes: Optional[bytes] = None,
     soil_map_image_bytes: Optional[bytes] = None,
     soil_stats: Optional[SoilStats] = None,
@@ -304,8 +337,9 @@ def build_boletim_story(
         pdf.masthead(farm_name, subtitle),
         pdf.spacer(4),
         pdf.warning_box(
-            "A biomassa é calculada para o último mês completo. A idade e o uso do solo (LULC) "
-            "refletem o ano mais recente disponível no MapBiomas, podendo estar até um ano defasados."
+            "A biomassa mensal usa o último mês completo disponível; quando não há dados mensais "
+            "(T2G), é usado o total anual do Global Pasture Watch (GPW). A idade e o uso do solo "
+            "(LULC) refletem o ano mais recente disponível no MapBiomas, podendo estar até um ano defasados."
         ),
         pdf.spacer(4),
     ]
@@ -332,7 +366,7 @@ def build_boletim_story(
         pdf.single_image(pasture_map_image_bytes, caption="Classificação de pastagem", image_height_mm=90),
     ))
     story.append(pdf.spacer(3))
-    story.extend(_build_age_blocks(latest_pasture_stats))
+    story.extend(_build_age_blocks(latest_pasture_stats, pasture_area_ha))
     story.extend(_build_lulc_blocks(latest_pasture_stats))
 
     story.append(pdf.spacer(4))
@@ -398,7 +432,7 @@ def build_boletim_chat_summary(rural_property: Feature, pasture_stats: PastureSt
     if pasture_stats.biomass_stats:
         biomass = pasture_stats.biomass_stats
         biomass_text = (
-            f" A estimativa de biomassa para *{biomass.observation_year}* é de "
+            f" A estimativa de biomassa do {biomass.reference_period_label} é de "
             f"*{biomass.amount.value:.1f} {biomass.amount.unity}*."
         )
 

@@ -700,6 +700,7 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
             stats,
             location_image_bytes=_pil_to_png_bytes(location_image),
             pasture_map_image_bytes=_pil_to_png_bytes(pasture_map_image),
+            pasture_area_ha=pasture_result.area_pasto_ha,
             biomass_map_image_bytes=_pil_to_png_bytes(biomass_map_image) if biomass_map_image else None,
             soil_map_image_bytes=_pil_to_png_bytes(soil_map_image) if soil_map_image else None,
             soil_stats=soil_stats,

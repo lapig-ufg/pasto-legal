@@ -28,6 +28,7 @@ from pypdf import PdfReader  # noqa: E402
 
 from domain.schemas.feature import Feature, FeatureMetadata  # noqa: E402
 from domain.schemas.property_stats import (  # noqa: E402
+    BiomassStats,
     SoilData,
     SoilStats,
     TopographicStats,
@@ -252,7 +253,7 @@ def test_build_boletim_story_renders_biomass_history_section():
     text = "".join(page.extract_text() for page in reader.pages)
 
     assert "2000-2024" in text
-    assert "3.46 t MS/ha/ano" in text
+    assert "3.46 t/ha/ano" in text
 
 
 def test_build_boletim_story_renders_topographic_section():
@@ -314,6 +315,76 @@ def test_build_boletim_story_shows_missing_forecast_instead_of_fake_zero():
     assert "45.3 mm" in text
     assert "sem previsão" in text
     assert "0.0 mm" not in text
+
+
+def test_rows_with_percentage_recalculates_amounts_from_total_area():
+    rows = _rows_with_percentage([
+        ("A", Value(value=10.0, unity="ha")),
+        ("B", Value(value=30.0, unity="ha")),
+    ], total_area=200.0)
+
+    assert rows[0] == ["A", "50.0 ha", "25%"]
+    assert rows[1] == ["B", "150.0 ha", "75%"]
+
+
+def test_build_boletim_story_recalculates_age_amounts_from_pasture_area():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+
+    story = _build_full_story(rural_property, stats, pasture_area_ha=210.0)
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    # Percentuais inalterados (120/245, 80/245, 45/245), áreas recalculadas
+    # sobre a área total de pastagem informada (210 ha).
+    assert "49%" in text
+    assert "33%" in text
+    assert "18%" in text
+    assert "102.86 ha" in text
+    assert "68.57 ha" in text
+    assert "38.57 ha" in text
+
+
+def test_build_boletim_story_labels_monthly_biomass_with_reference_month():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+    stats.list_pasture_stats[-1].biomass_stats = BiomassStats(
+        observation_year=2025,
+        observation_month=9,
+        period="mensal",
+        amount=Value(value=435.0, unity="toneladas"),
+    )
+
+    story = _build_full_story(rural_property, stats)
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    assert "Estimativa de biomassa (mês de" in text
+    assert "Setembro/2025" in text
+
+
+def test_build_boletim_story_labels_annual_biomass_with_reference_year():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+    year = datetime.date.today().year
+    stats.list_pasture_stats[-1].biomass_stats = BiomassStats(
+        observation_year=year,
+        period="anual",
+        amount=Value(value=435.0, unity="toneladas"),
+    )
+
+    story = _build_full_story(rural_property, stats)
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    assert "Estimativa de biomassa (ano de" in text
+    assert str(year) in text
 
 
 def test_rows_with_percentage_sums_to_total():
