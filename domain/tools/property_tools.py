@@ -770,7 +770,7 @@ def _persist_registration(run_context: RunContext, candidate_properties: list, n
             f"Nome: {name}\n"
             f"Feature ID: {registered_id}\n\n"
             "INSTRUÇÃO AO AGENTE: O cadastro foi concluído. Agora você deve entregar "
-            "ao usuário o primeiro diagnóstico da propriedade."
+            "ao usuário o primeiro diagnóstico da propriedade e perguntar para ele se gostaria da imagem de biomassa."
         )
     )
 
