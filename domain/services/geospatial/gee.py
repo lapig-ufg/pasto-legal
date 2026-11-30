@@ -463,7 +463,8 @@ def _get_t2g_biomass_image(
     # as duas fontes (T2G mensal e GPW anual) nunca divergirem silenciosamente.
     # O asset NRT do GPW armazena o uGPP como inteiro em centésimos de gC/m²/dia
     # (os valores são ~10x os do antigo ugpp_prod_10m_v1, que usava fator 0.1).
-    UGPP_SCALE_FACTOR = 0.01
+    # TODO: Mudar para 0.01 quando atualizar para o novo asset.
+    UGPP_SCALE_FACTOR = 0.1
 
     start_date = ee.Date.fromYMD(start_year, start_month, start_day)
     end_date = ee.Date.fromYMD(end_year, end_month, end_day)
