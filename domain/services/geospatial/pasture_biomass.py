@@ -41,8 +41,9 @@ _HISTORY_START_YEAR = 2000
 _SCALE = 10
 
 # Bump sempre que a lógica de cálculo mudar (ex.: se/quando o fator acima for
-# atualizado) — invalida cache antigo em vez de servir resultado stale.
-_CACHE_VERSION = "v1"
+# atualizado) ou a renderização do histórico mudar (a imagem também é cacheada)
+# — invalida cache antigo em vez de servir resultado stale.
+_CACHE_VERSION = "v2"
 
 
 def _utm_epsg_for_roi(roi: ee.Geometry) -> str:
@@ -155,18 +156,37 @@ def _yearly_averages(dataset: xr.Dataset) -> Dict[int, float]:
 
 
 def _render_history_chart(car_code: str, yearly_avg: Dict[int, float]) -> "PIL.Image.Image":
-    """Gráfico de linha da série histórica de biomassa média da propriedade."""
+    """Gráfico de barras da série histórica de biomassa média da propriedade."""
     years = sorted(yearly_avg)
     values = [yearly_avg[year] for year in years]
 
+    # Posições categóricas começando em zero: o eixo horizontal do gráfico de
+    # barras parte da origem, mas os rótulos continuam sendo os anos.
+    positions = list(range(len(years)))
+
     fig, ax = plt.subplots(figsize=(8, 4), dpi=160)
-    ax.plot(years, values, marker="o", markersize=5, color="#2e7d32", linewidth=2.2)
+    ax.bar(positions, values, width=0.85, align="edge", color="#2e7d32")
     ax.set_title(f"Biomassa seca de pastagem — {car_code}")
     ax.set_xlabel("Ano")
     # "t/ha" sozinho não diz que é produtividade ANUAL (fluxo) — pode ser lido como
     # biomassa em pé (estoque), que é outra grandeza.
     ax.set_ylabel("t/ha/ano (média da propriedade)")
-    ax.grid(alpha=0.3)
+    # Em gráfico de barras o eixo de valor precisa começar em zero: barra cortada
+    # distorce a proporção entre os anos.
+    ax.set_ylim(bottom=0)
+    ax.grid(axis="y", alpha=0.3)
+    ax.set_axisbelow(True)
+
+    if years:
+        ax.set_xlim(0, len(years))
+        tick_indices = [i for i, year in enumerate(years) if year % 5 == 0]
+        if not tick_indices or tick_indices[-1] != len(years) - 1:
+            tick_indices.append(len(years) - 1)
+        ax.set_xticks(
+            [i + 0.425 for i in tick_indices],
+            [str(years[i]) for i in tick_indices],
+        )
+
     fig.tight_layout()
 
     buffer = BytesIO()
@@ -196,7 +216,7 @@ def estimate_pasture_biomass_history(roi: ee.Geometry, car_code: str) -> Dict:
         Dict: {"yearly_avg_t_ha", "history_start_year", "history_end_year", "cached", "imagem"}
             — "yearly_avg_t_ha" mapeia ano -> biomassa média (t/ha) da propriedade (pode ser
             NaN em anos sem nenhum pixel de pastagem mapeado); "imagem" é um PIL.Image.Image
-            (gráfico de tendência) pronto para envio.
+            (gráfico de barras) pronto para envio.
     """
     try:
         latest_year = _latest_gpw_year()
