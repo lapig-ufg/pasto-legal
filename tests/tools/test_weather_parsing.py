@@ -8,7 +8,7 @@ the tools called ``float(row["precipitation"])`` before checking it, raising::
 
 The monthly forecast used 7 months by default, so the failure happened even
 without user input. These tests keep the missing month in the DataFrame and
-assert that both tools answer instead of exposing the raw error.
+assert that the tool answers instead of exposing the raw error.
 """
 
 import numpy as np
@@ -55,26 +55,6 @@ def test_monthly_forecast_handles_missing_month_without_parsing_error(monkeypatc
     # A missing month is "no forecast", never a fake zero-rain forecast.
     assert "2027-01-01: sem previsão" in result.content
     assert "2027-01-01: total 0.0 mm" not in result.content
-    assert "NaTType" not in result.content
-    assert "float() argument" not in result.content
-
-
-def test_threshold_search_skips_missing_months(monkeypatch):
-    _patch_property(monkeypatch)
-    monkeypatch.setattr(
-        weather_tools,
-        "_monthly_precipitation",
-        lambda *args, **kwargs: _forecast_with_missing_month(),
-    )
-    monkeypatch.setattr(
-        weather_tools, "_precipitation_so_far", lambda *args, **kwargs: None
-    )
-
-    result = weather_tools.get_first_month_above_precipitation_threshold(
-        run_context=None, feature_id="CAR-1", threshold_mm=7
-    )
-
-    assert "2026-12" in result.content
     assert "NaTType" not in result.content
     assert "float() argument" not in result.content
 

@@ -34,9 +34,7 @@ openmeteo = openmeteo_requests.Client(session=retry_session)
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 ENSEMBLE_URL = "https://ensemble-api.open-meteo.com/v1/ensemble"
 SEASONAL_URL = "https://seasonal-api.open-meteo.com/v1/seasonal"
-ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
-_THRESHOLD_HORIZON_MONTHS = 7
 _REQUEST_TIMEOUT_S = 30
 
 
@@ -95,7 +93,7 @@ def _monthly_precipitation(latitude: float, longitude: float, months: int) -> pd
     total in millimetres — checked against the Goiás climatology (October to
     March between 177 and 278 mm, April dropping to 76 mm).
 
-    Shared by the forecast listing and the threshold search so both read
+    Shared by the monthly precipitation forecast tool, so every caller reads
     exactly the same numbers.
 
     Returns:
@@ -122,81 +120,6 @@ def _monthly_precipitation(latitude: float, longitude: float, months: int) -> pd
         ),
         "precipitation": monthly.Variables(0).ValuesAsNumpy(),
     })
-
-def _precipitation_so_far(
-    latitude: float, longitude: float, today: datetime.date
-) -> float | None:
-    """Rain already recorded this month, from day 1 to yesterday (mm).
-
-    The seasonal model reports the whole-month total, including days already
-    past. For the current month that overstates what the producer can still
-    expect, so the threshold search subtracts what has already fallen.
-
-    This is measured rather than estimated on purpose: rain is not spread
-    evenly across the month. In October (start of the rainy season in Goiás)
-    19 of 31 days had elapsed — 61% of the days — but only 46% of the rain.
-
-    Returns None when the figure is unavailable (the archive lags a few days,
-    and on the first day of the month there is nothing to add up), so the
-    caller can fall back to the full monthly total.
-    """
-    if today.day <= 1:
-        return None
-
-    params = {
-        "latitude": latitude,
-        "longitude": longitude,
-        "start_date": today.replace(day=1).isoformat(),
-        "end_date": (today - datetime.timedelta(days=1)).isoformat(),
-        "daily": "precipitation_sum",
-    }
-
-    try:
-        response = openmeteo.weather_api(ARCHIVE_URL, params=params, timeout=_REQUEST_TIMEOUT_S)[0]
-        values = response.Daily().Variables(0).ValuesAsNumpy()
-    except Exception as e:
-        log_warning(f"_precipitation_so_far: archive unavailable ({e})")
-        return None
-
-    if not np.isfinite(values).any():
-        # The archive can answer with an all-NaN window (lag/gap). Returning
-        # 0.0 here would look like "no rain fell" and overstate what is still
-        # available for planning, so signal unavailability instead.
-        return None
-
-    return float(np.nansum(values))
-
-def _available_rain(
-    month: datetime.date,
-    expected: float,
-    today: datetime.date,
-    already_fallen: float | None,
-) -> tuple[float, str]:
-    """How much of a month's rain can still be planned around (mm), plus a note.
-
-    A future month still has its whole forecast ahead. The current month does
-    not: rain already in the ground cannot be planned around, so only what is
-    still to come counts towards the user's threshold.
-
-    ``already_fallen`` is None when the measurement is unavailable (the
-    archive lags a few days). The full monthly total is then used — less
-    precise, but it keeps the tool answering.
-
-    Returns:
-        (available_mm, note) where note is empty for every month except the
-        current one, for which it states both figures so the answer can
-        explain itself.
-    """
-    is_current = (month.year, month.month) == (today.year, today.month)
-    if not is_current or already_fallen is None:
-        return expected, ""
-
-    available = max(expected - already_fallen, 0.0)
-    note = (
-        f" ({expected:.0f} mm expected for the whole month, "
-        f"{already_fallen:.0f} mm already fallen)"
-    )
-    return available, note
 
 
 @tool()
@@ -251,89 +174,6 @@ def get_monthly_precipitation_forecast(
 
     except Exception as e:
         log_error(f"get_monthly_precipitation_forecast: {e}")
-        return ToolResult(content=_unexpected_error(e))
-
-
-@tool()
-def get_first_month_above_precipitation_threshold(
-    run_context: RunContext, feature_id: str, threshold_mm: float
-) -> ToolResult:
-    """Finds the first upcoming month whose expected rainfall reaches a
-    threshold set by the user.
-
-    Use this when the user asks WHEN a given amount of rain will come
-    (e.g. "quando vai dar 100mm?", "qual o primeiro mês com 150mm de
-    chuva?"), not when they ask for the forecast of a month they already
-    named — that is `get_monthly_precipitation_forecast`.
-
-    For the current month only the rain still to come is counted, since
-    what has already fallen cannot be planned around.
-
-    params:
-        feature_id (str): Identifier (id) of the registered feature.
-        threshold_mm (float): Minimum monthly rainfall the user is waiting
-            for, in millimetres.
-
-    Return:
-        ToolResult: The first month reaching the threshold, or the wettest
-        month in the next 7 when none of them does.
-    """
-    try:
-        log_debug(
-            f"get_first_month_above_precipitation_threshold: "
-            f"feature_id={feature_id}, threshold_mm={threshold_mm}"
-        )
-
-        if threshold_mm <= 0:
-            raise ValueError(
-                f"threshold_mm must be greater than zero (received: {threshold_mm})."
-            )
-
-        property_obj = _resolve_property(run_context, feature_id)
-        latitude, longitude = property_obj.get_centroid()
-
-        forecast = _monthly_precipitation(
-            latitude, longitude, _THRESHOLD_HORIZON_MONTHS
-        )
-        today = datetime.date.today()
-        already_fallen = _precipitation_so_far(latitude, longitude, today)
-
-        candidates = []
-        for row in forecast.itertuples(index=False):
-            # Check for a missing month before converting to float: pandas
-            # exposes the missing float32 as NaT through the row mapping and
-            # ``float(NaT)`` raises TypeError.
-            if pd.isna(row.precipitation):
-                continue
-            expected = float(row.precipitation)
-
-            month = row.date.date()
-            available, note = _available_rain(month, expected, today, already_fallen)
-            candidates.append((month, available, note))
-
-        if not candidates:
-            return ToolResult(
-                content="No monthly precipitation forecast available for this property."
-            )
-
-        for month, available, note in candidates:
-            if available >= threshold_mm:
-                log_debug(f"get_first_month_above_precipitation_threshold: {month:%Y-%m}")
-                return ToolResult(content=(
-                    f"First month reaching {threshold_mm:.0f} mm for property "
-                    f"{property_obj.id}: {month:%Y-%m}, with {available:.0f} mm{note}."
-                ))
-
-        wettest = max(candidates, key=lambda candidate: candidate[1])
-        log_debug("get_first_month_above_precipitation_threshold: no month reaches the threshold")
-        return ToolResult(content=(
-            f"None of the next {len(candidates)} months reaches {threshold_mm:.0f} mm "
-            f"for property {property_obj.id}. The wettest is {wettest[0]:%Y-%m}, "
-            f"with {wettest[1]:.0f} mm{wettest[2]}."
-        ))
-
-    except Exception as e:
-        log_error(f"get_first_month_above_precipitation_threshold: {e}")
         return ToolResult(content=_unexpected_error(e))
 
 
