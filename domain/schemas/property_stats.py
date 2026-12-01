@@ -32,18 +32,44 @@ class BiomassStats(BaseModel):
         None,
         ge=1,
         le=12,
-        description="Mês de referência da biomassa mensal (fonte T2G). `None` quando o valor é anual (fallback GPW).",
+        description=(
+            "Mês de referência da biomassa mensal (fonte T2G). `None` quando o "
+            "valor é anual (produto anual, ex.: GPW)."
+        ),
     )
     period: Literal["mensal", "anual"] = Field(
         ...,
         description=(
-            "Se `amount` é a biomassa acumulada em 1 mês (fonte T2G) ou no ano inteiro (fallback GPW). "
-            "Campo estrutural — não deduzir isso só pelo texto de `amount.unity`. Nunca use um valor "
-            "'mensal' diretamente em fórmulas que esperam total anual (ex.: capacidade de suporte "
-            "animal) sem antes converter."
+            "Se `amount` é a biomassa acumulada em 1 mês (fonte T2G) ou no ano "
+            "inteiro (produto anual). Campo estrutural — não deduzir isso só "
+            "pelo texto de `amount.unity`. Cálculos de capacidade de suporte "
+            "animal exigem o total ANUAL; nunca use um valor mensal, e nunca "
+            "anualize um mês por multiplicação."
         ),
     )
-    amount: Value = Field(..., description="Estimativa da massa biológica total acumulada na vegetação da área analisada.")
+    amount: Value = Field(
+        ...,
+        description=(
+            "TOTAL de biomassa em toneladas para a área de pastagem analisada. "
+            "NUNCA é uma densidade (t/ha). Para obter densidade, divida pelo "
+            "`pasture_area_ha`."
+        ),
+    )
+    pasture_area_ha: Optional[float] = Field(
+        None,
+        description=(
+            "Área de pastagem efetivamente considerada no cálculo, em hectares. "
+            "Use este valor (não a área total da propriedade) para converter o "
+            "total em densidade."
+        ),
+    )
+    density_t_ha: Optional[float] = Field(
+        None,
+        description=(
+            "Densidade média de biomassa (t/ha) calculada como `amount / pasture_area_ha`. "
+            "Para período mensal a unidade é t/ha/mês; para anual, t/ha/ano."
+        ),
+    )
 
     @property
     def reference_period_label(self) -> str:
@@ -54,16 +80,33 @@ class BiomassStats(BaseModel):
             return "mês"
         return f"ano de {self.observation_year}"
 
+    @property
+    def density_label(self) -> str:
+        """Unidade da densidade, que depende do período de acumulação."""
+        return "t/ha/ano" if self.period == "anual" else "t/ha/mês"
+
     def __str__(self) -> str:
         if self.period == "mensal":
-            aviso = " (⚠️ mensal — multiplique por 12 antes de usar em fórmulas anuais)"
+            aviso = " (valor total do mês — não use como total anual)"
         else:
-            aviso = " (já é o total do ano)"
-        return (
-            f"- Ano de Referência: {self.observation_year}\n"
-            f"- Período de acumulação: {self.period}{aviso}\n"
-            f"- Estimativa de biomassa ({self.reference_period_label}): {self.amount}"
-        )
+            aviso = " (total do ano)"
+        lines = [
+            f"- Ano de Referência: {self.observation_year}",
+            f"- Período de acumulação: {self.period}{aviso}",
+            (
+                f"- Total de biomassa ({self.reference_period_label}): {self.amount} "
+                "(total da área analisada — NÃO é t/ha)"
+            ),
+        ]
+        if self.pasture_area_ha is not None:
+            lines.append(
+                f"- Área de pastagem considerada: {self.pasture_area_ha:.2f} ha"
+            )
+        if self.density_t_ha is not None:
+            lines.append(
+                f"- Densidade média: {self.density_t_ha:.2f} {self.density_label}"
+            )
+        return "\n".join(lines)
 
 
 class AgeData(BaseModel):

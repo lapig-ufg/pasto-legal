@@ -24,8 +24,14 @@ from domain.services import pdf_scripts as pdf
 _SEASON_ONSET_TRANSLATIONS = {
     "The rainy season has already begun for this location.": "A estação chuvosa já começou nesta localização.",
     "The dry season is currently underway.": "A estação seca já está em curso.",
-    "The forecast horizon does not currently extend far enough to determine the end date consistently.":
-        "O horizonte de previsão ainda não é longo o suficiente para determinar essa data com segurança.",
+    "No rain season is defined for this location.":
+        "Não há estação chuvosa definida para esta localização.",
+    "No end of the rainy season is defined for this location.":
+        "Não há fim da estação chuvosa definido para esta localização.",
+    "Rain-season climatology is not configured on this server.":
+        "A climatologia da estação chuvosa não está configurada neste servidor.",
+    "Rain-season climatology is temporarily unavailable.":
+        "A climatologia da estação chuvosa está temporariamente indisponível.",
 }
 
 

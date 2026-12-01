@@ -325,6 +325,131 @@ def test_get_biomass_applies_cached_pasture_mask(monkeypatch):
     assert result.amount.value == pytest.approx(0.8)
 
 
+def test_annual_year_candidates_never_use_the_current_year():
+    import datetime
+
+    from domain.services.geospatial import gee
+
+    reference = datetime.date(2026, 11, 15)
+    assert gee._annual_year_candidates(None, 2, reference) == [2025, 2024, 2023]
+    assert gee._annual_year_candidates(2026, 2, reference) == [2025, 2024, 2023]
+    assert gee._annual_year_candidates(2024, 2, reference) == [2024, 2023, 2022]
+
+
+def test_get_biomass_annual_falls_back_two_years(monkeypatch):
+    from domain.services.geospatial import gee
+
+    grid = RasterGrid(
+        crs="EPSG:4326",
+        transform=(10.0, 0.0, 0.0, 0.0, -10.0, 20.0),
+        width=2,
+        height=2,
+        scale=10,
+    )
+    values = np.array([[10.0, 20.0], [30.0, 40.0]], dtype=np.float32)
+
+    monkeypatch.setattr(gee, "grid_for_roi", lambda *args, **kwargs: grid)
+    monkeypatch.setattr(gee, "_gpw_year_available", lambda year: year == 2023)
+    monkeypatch.setattr(
+        gee.raster_layers,
+        "get_layer_array",
+        lambda **kwargs: (values, grid),
+    )
+
+    result = gee.get_biomass(
+        "roi", year=2025, feature_key="feature", period="anual"
+    )
+
+    assert result.period == "anual"
+    assert result.observation_year == 2023
+    assert result.observation_month is None
+    assert result.amount.value == pytest.approx(1.0)
+    assert result.pasture_area_ha == pytest.approx(0.04)
+    assert result.density_t_ha == pytest.approx(25.0)
+
+
+def test_get_biomass_annual_request_for_current_year_uses_previous_year(monkeypatch):
+    from domain.services.geospatial import gee
+
+    grid = RasterGrid(
+        crs="EPSG:4326",
+        transform=(10.0, 0.0, 0.0, 0.0, -10.0, 20.0),
+        width=2,
+        height=2,
+        scale=10,
+    )
+    values = np.array([[10.0, 10.0], [10.0, 10.0]], dtype=np.float32)
+
+    monkeypatch.setattr(gee, "grid_for_roi", lambda *args, **kwargs: grid)
+    monkeypatch.setattr(gee, "_gpw_year_available", lambda year: year == 2025)
+    monkeypatch.setattr(
+        gee.raster_layers,
+        "get_layer_array",
+        lambda **kwargs: (values, grid),
+    )
+
+    result = gee.get_biomass(
+        "roi", year=2026, feature_key="feature", period="anual"
+    )
+
+    assert result.observation_year == 2025
+
+
+def test_get_biomass_monthly_does_not_fall_back_to_annual(monkeypatch):
+    from domain.services.geospatial import gee
+
+    grid = RasterGrid(
+        crs="EPSG:4326",
+        transform=(10.0, 0.0, 0.0, 0.0, -10.0, 20.0),
+        width=2,
+        height=2,
+        scale=10,
+    )
+    monkeypatch.setattr(gee, "grid_for_roi", lambda *args, **kwargs: grid)
+    monkeypatch.setattr(gee, "_get_t2g_biomass_array", lambda **kwargs: None)
+    monkeypatch.setattr(
+        gee,
+        "_get_annual_biomass_stats",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not use annual")),
+    )
+
+    with pytest.raises(gee.BiomassPeriodUnavailable, match="Não há dados mensais"):
+        gee.get_biomass(
+            "roi", month=9, year=2025, feature_key="feature", period="mensal"
+        )
+
+
+def test_get_gpw_biomass_image_annual_falls_back_two_years(monkeypatch):
+    from domain.services.geospatial import gee
+
+    calls = []
+    monkeypatch.setattr(gee, "_gpw_year_available", lambda year: year == 2023)
+    monkeypatch.setattr(
+        gee,
+        "retrieve_gpw_biomass_image",
+        lambda coords, year=None, feature_key=None: (
+            calls.append(year) or ("image", year)
+        ),
+    )
+
+    result = gee.get_gpw_biomass_image_annual(
+        "coords", year=2025, feature_key="feature", max_fallbacks=2
+    )
+
+    assert calls == [2023]
+    assert result == ("image", 2023)
+
+
+def test_get_biomass_annual_reports_when_no_candidate_has_data(monkeypatch):
+    from domain.services.geospatial import gee
+
+    monkeypatch.setattr(gee, "_gpw_year_available", lambda year: False)
+    monkeypatch.setattr(gee, "_latest_gpw_year", lambda: 2025)
+
+    with pytest.raises(gee.BiomassPeriodUnavailable, match="2000 a 2025"):
+        gee.get_biomass("roi", year=2025, feature_key="feature", period="anual")
+
+
 def test_reference_month_candidates_retreats_and_wraps_the_year():
     import datetime
 

@@ -182,12 +182,13 @@ Ferramentas para integração com o Cadastro Ambiental Rural (CAR).
 Integração com Google Earth Engine para análise de dados geoespaciais. Cada
 indicador usa a estimativa mais recente e, quando ela não pode ser calculada,
 o mapeamento estático do MapBiomas.
-- **`get_pasture_stats`**: Retorna biomassa, idade e uso/cobertura do solo.
+- **`get_pasture_stats`**: Retorna biomassa recente, idade e uso/cobertura do solo. Não use para UA/capacidade de suporte.
+- **`get_biomass_value_monthly` / `get_biomass_value_annual`**: Retornam o total de biomassa (toneladas), a área de pastagem e a densidade (t/ha). O anual usa só anos completos e nunca o ano corrente; ambos fazem fallback de 2 unidades de tempo.
 - **`get_pasture_age`**: Retorna a idade da pastagem e um mapa por faixa de idade.
-- **`get_pasture_biomass_history`**: Retorna a série histórica de biomassa (GPW).
+- **`get_pasture_biomass_history`**: Retorna a série histórica de biomassa (GPW), em densidade média (t/ha/ano).
 - **`generate_pasture_classification_image`**: Cria o mapa de pasto x não-pasto.
 - **`generate_property_image`**: Cria imagens de satélite com o contorno da propriedade.
-- **`generate_biomass_image` / `generate_biomass_video`**: Mapa e vídeo de biomassa.
+- **`get_biomass_image_monthly` / `get_biomass_image_annual` / `generate_biomass_video`**: Mapas e vídeo de biomassa; os mapas usam densidade (t/ha), não o total da propriedade.
 - **`generate_soil_texture_image` / `get_topographic_stats`**: Solo e topografia.
 - **`generate_property_boletim`**: Gera o boletim completo em PDF.
 

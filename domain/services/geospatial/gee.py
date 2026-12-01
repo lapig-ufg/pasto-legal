@@ -21,7 +21,9 @@ from domain.services.geospatial.pasture_cache import dataset_exists, load_datase
 from domain.services.geospatial.xee_grid import RasterGrid, grid_for_roi
 from domain.services.geospatial.pasture_biomass import (
     DRY_BIOMASS_FACTOR,
+    _HISTORY_START_YEAR,
     _annual_biomass_image,
+    _gpw_year_available,
     _grassland_mask,
     _latest_gpw_year,
     resolve_gpw_biomass_year,
@@ -47,13 +49,18 @@ _LABEL_FONT_PATH = "assets/fonts/DejaVuSans-Bold.ttf"
 
 _HIGHVOLUME_URL = "https://earthengine-highvolume.googleapis.com"
 
-_T2G_UGPP_ASSET = "projects/global-pasture-watch/assets/ggpp-10m/v1-beta/nrt"
+_T2G_UGPP_ASSET = "projects/wri-lcl-time2graze/assets/ugpp_prod_10m_v1"
 
 _BIOMASS_CACHE_VERSION = "v5"
 
 _GPW_CACHE_VERSION = "v2"
 
 _BIOMASS_PALETTE = raster_render.BIOMASS_PALETTE
+
+
+class BiomassPeriodUnavailable(ValueError):
+    """Nenhum dado de biomassa disponível para o período pedido."""
+
 
 try:
     credentials = ee.ServiceAccountCredentials(config.GEE_SERVICE_ACCOUNT, config.GEE_KEY_FILE)
@@ -424,6 +431,64 @@ def _reference_month_candidates(
     return candidates
 
 
+def _resolve_requested_month(
+    month: Optional[int],
+    year: Optional[int],
+    reference_date: Optional[datetime.date] = None,
+) -> tuple[int, int]:
+    """Completa mês/ano omitidos com a última referência mensal completa."""
+    latest_year, latest_month = _latest_complete_reference_month(reference_date)
+    requested_year = latest_year if year is None else int(year)
+    requested_month = latest_month if month is None else int(month)
+    return requested_year, requested_month
+
+
+def _annual_year_candidates(
+    year: Optional[int] = None,
+    max_fallbacks: int = 2,
+    reference_date: Optional[datetime.date] = None,
+) -> list[int]:
+    """Anos candidatos para biomassa anual, do pedido para os anteriores.
+
+    O ano corrente nunca é usado: ele ainda não tem uma série anual completa.
+    Pedidos para o ano corrente (ou futuros) começam no último ano encerrado.
+    """
+    reference_date = reference_date or datetime.date.today()
+    latest_complete_year = reference_date.year - 1
+    start = latest_complete_year if year is None else min(int(year), latest_complete_year)
+    return [start - offset for offset in range(max(0, max_fallbacks) + 1)]
+
+
+def _annual_unavailable_message(
+    year: Optional[int],
+    max_fallbacks: int,
+    reference_date: Optional[datetime.date] = None,
+) -> str:
+    """Mensagem clara quando nenhum ano candidato tem dado anual."""
+    reference_date = reference_date or datetime.date.today()
+    latest_gpw_year = _latest_gpw_year()
+    if year is not None and int(year) >= reference_date.year:
+        return (
+            f"Ainda não há total anual de biomassa para {int(year)}: o ano corrente "
+            f"ainda não está completo. O último ano completo disponível é "
+            f"{latest_gpw_year}."
+        )
+    requested = year if year is not None else reference_date.year - 1
+    return (
+        f"Não há dados anuais de biomassa para {requested} nem para os "
+        f"{max(0, max_fallbacks)} anos anteriores. Anos disponíveis: "
+        f"{_HISTORY_START_YEAR} a {latest_gpw_year}."
+    )
+
+
+def _monthly_unavailable_message(year: int, month: int, max_fallbacks: int) -> str:
+    """Mensagem clara quando nenhum mês candidato tem dado mensal."""
+    return (
+        f"Não há dados mensais de biomassa para {month:02d}/{year} nem para os "
+        f"{max(0, max_fallbacks)} meses anteriores."
+    )
+
+
 def _get_t2g_biomass_image(
     roi,
     start_year: int,
@@ -463,7 +528,8 @@ def _get_t2g_biomass_image(
     # as duas fontes (T2G mensal e GPW anual) nunca divergirem silenciosamente.
     # O asset NRT do GPW armazena o uGPP como inteiro em centésimos de gC/m²/dia
     # (os valores são ~10x os do antigo ugpp_prod_10m_v1, que usava fator 0.1).
-    UGPP_SCALE_FACTOR = 0.01
+    # TODO: Mudar para 0.01 quando atualizar para o novo asset.
+    UGPP_SCALE_FACTOR = 0.1
 
     start_date = ee.Date.fromYMD(start_year, start_month, start_day)
     end_date = ee.Date.fromYMD(end_year, end_month, end_day)
@@ -786,6 +852,46 @@ def retrieve_gpw_biomass_image(
         dimension=None,
     )
     return img, int(gpw_year)
+
+
+def get_gpw_biomass_image_annual(
+    coords: List[List[List[List[float]]]],
+    year: Optional[int] = None,
+    feature_key: Optional[str] = None,
+    max_fallbacks: int = 2,
+) -> tuple[PIL.Image.Image, int]:
+    """
+    Mapa anual de biomassa (GPW), com até ``max_fallbacks`` anos de fallback.
+
+    Diferente de `retrieve_gpw_biomass_image`, esta função nunca troca o ano
+    pedido pelo "mais recente" silenciosamente: ela percorre os anos candidatos
+    (pedido, anterior, anterior...) e só devolve um mapa quando encontra um ano
+    com dado efetivo. O ano corrente nunca entra como candidato.
+    """
+    candidates = _annual_year_candidates(year, max_fallbacks)
+    last_error: Optional[Exception] = None
+    for candidate in candidates:
+        if candidate < _HISTORY_START_YEAR:
+            continue
+        if not _gpw_year_available(candidate):
+            continue
+        try:
+            return retrieve_gpw_biomass_image(
+                coords, year=candidate, feature_key=feature_key
+            )
+        except ValueError as error:
+            # Ano existe na coleção, mas não tem pastagem mapeada no imóvel.
+            last_error = error
+            log_warning(
+                f"get_gpw_biomass_image_annual: sem biomassa em {candidate}; "
+                f"tentando ano anterior. Detalhe: {error}"
+            )
+
+    if last_error is not None:
+        log_warning(f"get_gpw_biomass_image_annual: {last_error}")
+    raise BiomassPeriodUnavailable(
+        _annual_unavailable_message(year, max_fallbacks)
+    )
 
 
 BIOMASS_VIDEO_MIN_YEAR = 2025
@@ -1115,145 +1221,290 @@ def retrieve_feature_soil_texture_image(
         )
 
 
-def get_biomass(
+def _biomass_stats_from_array(
+    values: np.ndarray,
+    observation_year: int,
+    period: str,
+    pixel_area_ha: float,
+    observation_month: Optional[int] = None,
+) -> Optional[BiomassStats]:
+    """Monta `BiomassStats` a partir de densidades (t/ha) já mascaradas."""
+    finite = np.isfinite(values)
+    if not finite.any():
+        return None
+
+    total_t = float(np.nansum(values) * pixel_area_ha)
+    pasture_area_ha = float(finite.sum() * pixel_area_ha)
+    if pasture_area_ha <= 0:
+        return None
+
+    return BiomassStats(
+        observation_year=observation_year,
+        observation_month=observation_month,
+        period=period,
+        amount=Value(value=total_t, unity="toneladas"),
+        pasture_area_ha=pasture_area_ha,
+        density_t_ha=total_t / pasture_area_ha,
+    )
+
+
+def _annual_biomass_stats_for_year(
     roi: ee.Geometry,
-    month: int,
     year: int,
-    pasture_mask: Optional[ee.Image] = None,
-    feature_key: Optional[str] = None,
-) -> BiomassStats:
-    """
-    Computes pasture dry biomass accumulated in the reference month itself,
-    using the Global Pasture Watch near-real-time GPP collection (10m UGPP).
-
-    When ``feature_key`` is given, the biomass and pasture mask are read from
-    the zarr cache and the total is computed locally. Otherwise the legacy
-    server-side path is kept.
-
-    When there is no UGPP data for the period/region, falls back to the Global
-    Pasture Watch annual GPP collection (value accumulated over the year).
-
-    Args:
-        roi (ee.Geometry): Region of interest (farm polygon).
-        month (int): Reference month (accumulated directly, not the previous month).
-        year (int): Reference year.
-        pasture_mask (ee.Image, optional): Deprecated EE mask.
-        feature_key (str, optional): Stable cache key for the property.
-
-    Returns:
-        BiomassStats: Observation year and accumulated value with unit
-        ("tonelada(s) de matéria seca acumulada no mês ..." or "... no ano").
-    """
-    month_dict = {
-        1: "Janeiro", 2: "Fevereiro", 3: "Março", 4: "Abril", 5: "Maio", 6: "Junho",
-        7: "Julho", 8: "Agosto", 9: "Setembro", 10: "Outubro", 11: "Novembro", 12: "Dezembro",
-    }
-
-    latest_complete = _latest_complete_reference_month()
-    if (year, month) > latest_complete:
-        year, month = latest_complete
-
+    feature_key: Optional[str],
+) -> Optional[BiomassStats]:
+    """Total anual (GPW) de um único ano, relido do cache quando possível."""
     if feature_key:
         grid = grid_for_roi(roi, scale=10, buffer_m=_FEATURE_BUFFER)
-        result = _get_t2g_biomass_array(
-            roi=roi, feature_key=feature_key, month=month, year=year, grid=grid
-        )
-
-        if result is not None:
-            biomass, target_year, target_month = result
-            pasture = _get_pasture_mask_array(roi, feature_key, grid)
-            masked = np.where(pasture == 1, biomass, np.nan)
-            if np.isfinite(masked).any():
-                pixel_area_ha = (grid.scale ** 2) / 1e4
-                biomass_value = float(np.nansum(masked) * pixel_area_ha)
-                return BiomassStats(
-                    observation_year=target_year,
-                    observation_month=target_month,
-                    period="mensal",
-                    amount=Value(
-                        value=biomass_value,
-                        unity=f"tonelada(s) de matéria seca acumulada no mês de {month_dict[target_month]}",
-                    ),
-                )
-            log_warning(
-                "get_biomass: T2G sem pixels de pastagem após a máscara; usando fallback GPW"
-            )
-
-        # GPW fallback also read from the raster cache.
-        gpw_year = _latest_gpw_year()
-        key = raster_layers.layer_cache_key([gpw_year], grid, _GPW_CACHE_VERSION)
+        key = raster_layers.layer_cache_key([year], grid, _GPW_CACHE_VERSION)
         values, grid = raster_layers.get_layer_array(
             roi=roi,
             feature_key=feature_key,
             kind="biomass_gpw",
             key=key,
-            image_factory=lambda: _annual_biomass_image(roi, gpw_year),
+            image_factory=lambda: _annual_biomass_image(roi, year),
             band_name="t_ha_year",
             grid=grid,
             scale=10,
         )
-        pixel_area_ha = (grid.scale ** 2) / 1e4
-        biomass_value = float(np.nansum(values) * pixel_area_ha)
-        return BiomassStats(
-            observation_year=gpw_year,
-            period="anual",
-            amount=Value(
-                value=biomass_value,
-                unity="tonelada(s) de matéria seca acumulada no ano",
-            ),
+        return _biomass_stats_from_array(
+            values, year, "anual", (grid.scale ** 2) / 1e4
         )
 
-    start_date, end_date = _month_period(year, month)
-    result = _get_t2g_biomass_image(
-        roi,
-        start_date.year, start_date.month, start_date.day,
-        end_date.year, end_date.month, end_date.day,
-        pasture_mask=pasture_mask,
+    last_biomass = _annual_biomass_image(roi, year)
+    total_image = last_biomass.multiply(
+        ee.Image.pixelArea().divide(10000)
+    ).rename("t_ha_year")
+    total_stats = total_image.reduceRegion(
+        reducer=ee.Reducer.sum(),
+        geometry=roi,
+        scale=30,  # resolução nativa do GPW (ggpp-30m/ggc-30m)
+        maxPixels=1e13,
+    )
+    total_t = total_stats.getInfo().get("t_ha_year", 0) or 0
+
+    area_image = (
+        ee.Image.pixelArea()
+        .divide(10000)
+        .updateMask(last_biomass.mask())
+        .rename("area_ha")
+    )
+    area_stats = area_image.reduceRegion(
+        reducer=ee.Reducer.sum(),
+        geometry=roi,
+        scale=30,
+        maxPixels=1e13,
+    )
+    pasture_area_ha = area_stats.getInfo().get("area_ha", 0) or 0
+    if pasture_area_ha <= 0:
+        return None
+
+    return BiomassStats(
+        observation_year=year,
+        period="anual",
+        amount=Value(value=float(total_t), unity="toneladas"),
+        pasture_area_ha=float(pasture_area_ha),
+        density_t_ha=float(total_t) / float(pasture_area_ha),
     )
 
-    # Fallback pro Global Pasture Watch (cobertura nacional/global) se o T2G não cobrir a propriedade
+
+def _get_annual_biomass_stats(
+    roi: ee.Geometry,
+    year: Optional[int] = None,
+    feature_key: Optional[str] = None,
+    max_fallbacks: int = 2,
+) -> BiomassStats:
+    """Total anual com até ``max_fallbacks`` anos anteriores de fallback."""
+    for candidate in _annual_year_candidates(year, max_fallbacks):
+        if candidate < _HISTORY_START_YEAR:
+            continue
+        if not _gpw_year_available(candidate):
+            continue
+        stats = _annual_biomass_stats_for_year(roi, candidate, feature_key)
+        if stats is not None:
+            if year is not None and candidate != int(year):
+                log_warning(
+                    f"get_biomass anual: sem dados para {year}; usando {candidate}"
+                )
+            return stats
+
+    raise BiomassPeriodUnavailable(
+        _annual_unavailable_message(year, max_fallbacks)
+    )
+
+
+def _get_monthly_biomass_stats(
+    roi: ee.Geometry,
+    month: Optional[int] = None,
+    year: Optional[int] = None,
+    pasture_mask: Optional[ee.Image] = None,
+    feature_key: Optional[str] = None,
+    max_fallbacks: int = 2,
+) -> BiomassStats:
+    """Total mensal T2G com até ``max_fallbacks`` meses anteriores de fallback."""
+    requested_year, requested_month = _resolve_requested_month(month, year)
+
+    if feature_key:
+        grid = grid_for_roi(roi, scale=10, buffer_m=_FEATURE_BUFFER)
+        result = _get_t2g_biomass_array(
+            roi=roi,
+            feature_key=feature_key,
+            month=requested_month,
+            year=requested_year,
+            grid=grid,
+            max_fallbacks=max_fallbacks,
+        )
+        if result is None:
+            raise BiomassPeriodUnavailable(
+                _monthly_unavailable_message(
+                    requested_year, requested_month, max_fallbacks
+                )
+            )
+
+        biomass, target_year, target_month = result
+        pasture = _get_pasture_mask_array(roi, feature_key, grid)
+        masked = np.where(pasture == 1, biomass, np.nan)
+        stats = _biomass_stats_from_array(
+            masked,
+            target_year,
+            "mensal",
+            (grid.scale ** 2) / 1e4,
+            observation_month=target_month,
+        )
+        if stats is None:
+            raise BiomassPeriodUnavailable(
+                _monthly_unavailable_message(
+                    requested_year, requested_month, max_fallbacks
+                )
+            )
+        return stats
+
+    result = None
+    for candidate_year, candidate_month in _reference_month_candidates(
+        requested_year, requested_month, max_fallbacks
+    ):
+        start_date, end_date = _month_period(candidate_year, candidate_month)
+        result = _get_t2g_biomass_image(
+            roi,
+            start_date.year, start_date.month, start_date.day,
+            end_date.year, end_date.month, end_date.day,
+            pasture_mask=pasture_mask,
+        )
+        if result is not None:
+            break
+
     if result is None:
-        year = _latest_gpw_year()
-
-        last_biomass = _annual_biomass_image(roi, year)
-
-        # Densidade (t/ha) x área real do pixel (pixelArea(), não uma constante fixa de
-        # ha/pixel) -> total em toneladas. Área de pixel varia com latitude/projeção;
-        # uma constante fixa (ex.: 0,09 ha pro pixel "de 30m") erra sistematicamente
-        # quanto mais longe a propriedade estiver da latitude usada pra calibrá-la.
-        total_image = last_biomass.multiply(ee.Image.pixelArea().divide(10000)).rename('t_ha_year')
-
-        stats = total_image.reduceRegion(
-            reducer=ee.Reducer.sum(),
-            geometry=roi,
-            scale=30,  # resolução nativa do GPW (ggpp-30m/ggc-30m)
-            maxPixels=1e13
+        raise BiomassPeriodUnavailable(
+            _monthly_unavailable_message(
+                requested_year, requested_month, max_fallbacks
+            )
         )
 
-        biomass_value = stats.getInfo().get('t_ha_year', 0)
+    last_biomass, target_year, target_month = result
 
-        return BiomassStats(
-            observation_year=year, period="anual",
-            amount=Value(value=biomass_value, unity="tonelada(s) de matéria seca acumulada no ano"),
+    # Densidade (t/ha) x área real do pixel (pixelArea(), não uma constante fixa de
+    # ha/pixel) -> total em toneladas. Área de pixel varia com latitude/projeção;
+    # uma constante fixa (ex.: 0,09 ha pro pixel "de 30m") erra sistematicamente
+    # quanto mais longe a propriedade estiver da latitude usada pra calibrá-la.
+    total_image = last_biomass.multiply(
+        ee.Image.pixelArea().divide(10000)
+    ).rename("tonC_hec")
+    total_stats = total_image.reduceRegion(
+        reducer=ee.Reducer.sum(),
+        geometry=roi,
+        scale=10,
+        maxPixels=1e13,
+    )
+    total_t = total_stats.getInfo().get("tonC_hec", 0) or 0
+
+    area_image = (
+        ee.Image.pixelArea()
+        .divide(10000)
+        .updateMask(last_biomass.mask())
+        .rename("area_ha")
+    )
+    area_stats = area_image.reduceRegion(
+        reducer=ee.Reducer.sum(),
+        geometry=roi,
+        scale=10,
+        maxPixels=1e13,
+    )
+    pasture_area_ha = area_stats.getInfo().get("area_ha", 0) or 0
+    if pasture_area_ha <= 0:
+        raise BiomassPeriodUnavailable(
+            _monthly_unavailable_message(
+                requested_year, requested_month, max_fallbacks
+            )
         )
-    else:
-        last_biomass, target_year, target_month = result
 
-        # Mesmo motivo do ramo GPW acima: área real do pixel, não uma constante fixa.
-        total_image = last_biomass.multiply(ee.Image.pixelArea().divide(10000)).rename('tonC_hec')
+    return BiomassStats(
+        observation_year=target_year,
+        observation_month=target_month,
+        period="mensal",
+        amount=Value(value=float(total_t), unity="toneladas"),
+        pasture_area_ha=float(pasture_area_ha),
+        density_t_ha=float(total_t) / float(pasture_area_ha),
+    )
 
-        stats = total_image.reduceRegion(
-            reducer=ee.Reducer.sum(),
-            geometry=roi,
-            scale=10,
-            maxPixels=1e13
+
+def get_biomass(
+    roi: ee.Geometry,
+    month: Optional[int] = None,
+    year: Optional[int] = None,
+    pasture_mask: Optional[ee.Image] = None,
+    feature_key: Optional[str] = None,
+    period: Optional[str] = None,
+    max_fallbacks: int = 2,
+) -> BiomassStats:
+    """
+    Biomassa seca de pastagem em toneladas TOTAIS (nunca t/ha).
+
+    O total é calculado como ``sum(densidade t/ha × área do pixel em ha)``. O
+    resultado também traz ``pasture_area_ha`` e ``density_t_ha``.
+
+    Args:
+        roi: Região de interesse (polígono da propriedade/piquete).
+        month: Mês de referência. Omitido usa o último mês completo.
+        year: Ano de referência. Omitido usa o último ano/mês completo.
+        pasture_mask: Máscara EE legada; mantida por compatibilidade.
+        feature_key: Chave estável de cache da feição.
+        period: ``"mensal"`` (só T2G, sem fallback anual), ``"anual"``
+            (só produto anual, sem fallback mensal) ou ``None`` (legado:
+            mensal primeiro, anual como fallback).
+        max_fallbacks: Quantas unidades de tempo recuar (mínimo 2 por padrão).
+
+    Raises:
+        BiomassPeriodUnavailable: quando nenhum período candidato tem dado.
+    """
+    if period == "anual":
+        return _get_annual_biomass_stats(
+            roi, year=year, feature_key=feature_key, max_fallbacks=max_fallbacks
         )
+    if period == "mensal":
+        return _get_monthly_biomass_stats(
+            roi,
+            month=month,
+            year=year,
+            pasture_mask=pasture_mask,
+            feature_key=feature_key,
+            max_fallbacks=max_fallbacks,
+        )
+    if period not in (None, "auto"):
+        raise ValueError("period deve ser 'mensal', 'anual' ou None.")
 
-        biomass_value = stats.getInfo().get('tonC_hec', 0)
-
-        return BiomassStats(
-            observation_year=target_year, observation_month=target_month, period="mensal",
-            amount=Value(value=biomass_value, unity=f"tonelada(s) de matéria seca acumulada no mês de {month_dict[target_month]}"),
+    try:
+        return _get_monthly_biomass_stats(
+            roi,
+            month=month,
+            year=year,
+            pasture_mask=pasture_mask,
+            feature_key=feature_key,
+            max_fallbacks=max_fallbacks,
+        )
+    except BiomassPeriodUnavailable as error:
+        log_warning(f"get_biomass: sem dado mensal ({error}); tentando anual")
+        return _get_annual_biomass_stats(
+            roi, year=year, feature_key=feature_key, max_fallbacks=max_fallbacks
         )
 
 
