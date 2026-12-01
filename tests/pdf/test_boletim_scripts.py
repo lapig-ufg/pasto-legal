@@ -9,6 +9,7 @@ o layout lado a lado.
 """
 import os
 from io import BytesIO
+from types import SimpleNamespace
 
 import datetime
 
@@ -29,6 +30,7 @@ from pypdf import PdfReader  # noqa: E402
 from domain.schemas.feature import Feature, FeatureMetadata  # noqa: E402
 from domain.schemas.property_stats import (  # noqa: E402
     BiomassStats,
+    PastureStats,
     SoilData,
     SoilStats,
     TopographicStats,
@@ -41,6 +43,7 @@ from domain.services.boletim_scripts import (  # noqa: E402
     build_placeholder_property_stats,
 )
 from domain.services.pdf_scripts import render_document  # noqa: E402
+from domain.tools import analysis_tools  # noqa: E402
 
 
 def _sample_image_bytes(color=(80, 150, 90)) -> bytes:
@@ -438,3 +441,164 @@ def test_format_season_onset_translates_known_messages():
 
 def test_format_season_onset_passes_through_none():
     assert _format_season_onset(None) is None
+
+
+def test_build_boletim_story_renders_annual_biomass_area_and_density():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+    stats.list_pasture_stats[-1].biomass_stats = BiomassStats(
+        observation_year=2025,
+        period="anual",
+        amount=Value(value=435.0, unity="toneladas"),
+        pasture_area_ha=210.0,
+        density_t_ha=2.07,
+    )
+
+    story = _build_full_story(rural_property, stats, biomass_map_year=2025)
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    assert "Estimativa de biomassa (ano de" in text
+    assert "2025" in text
+    assert "435.0 toneladas" in text
+    assert "Área de pastagem considerada" in text
+    assert "210.00 ha" in text
+    assert "Produtividade média" in text
+    assert "2.07 t/ha/ano" in text
+    assert "Mapa de biomassa anual (2025)" in text
+
+
+def test_boletim_warning_explains_biomass_is_annual():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+
+    story = _build_full_story(rural_property, stats)
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    assert "total anual" in text
+    assert "Global Pasture Watch" in text
+    assert "biomassa mensal" not in text.lower()
+
+
+def test_boletim_diagnostic_agent_uses_only_annual_biomass():
+    from domain.agents.boletim_diagnostic_agent import _INSTRUCTIONS
+
+    assert "SOMENTE a biomassa ANUAL" in _INSTRUCTIONS
+    assert "Nunca relacione a biomassa com a idade da pastagem" in _INSTRUCTIONS
+
+
+def test_generate_boletim_diagnostic_strips_monthly_biomass(monkeypatch):
+    from domain.agents import boletim_diagnostic_agent as agent_module
+    from domain.services.boletim_scripts import generate_boletim_diagnostic
+
+    captured = {}
+
+    class FakeAgent:
+        def run(self, agent_input):
+            captured["text"] = agent_input.text
+            return SimpleNamespace(content="diagnóstico")
+
+    monkeypatch.setattr(agent_module, "boletim_diagnostic_agent", FakeAgent())
+
+    stats = PastureStats(
+        biomass_stats=BiomassStats(
+            observation_year=2025,
+            observation_month=9,
+            period="mensal",
+            amount=Value(value=10.0, unity="toneladas"),
+        )
+    )
+
+    result = generate_boletim_diagnostic(stats, None)
+
+    assert result == "diagnóstico"
+    assert "mensal" not in captured["text"].lower()
+    assert "10.0 toneladas" not in captured["text"]
+
+
+def test_generate_property_boletim_uses_annual_biomass_and_map(monkeypatch):
+    rural_property = _build_sample_property()
+
+    annual_stats = BiomassStats(
+        observation_year=2025,
+        period="anual",
+        amount=Value(value=435.0, unity="toneladas"),
+        pasture_area_ha=210.0,
+        density_t_ha=2.07,
+    )
+    calls = {}
+    diagnostics = {}
+
+    def fake_get_biomass(*args, **kwargs):
+        calls["biomass"] = kwargs
+        return annual_stats
+
+    def fake_gpw(coords, year=None, feature_key=None, max_fallbacks=2):
+        calls["map_year"] = year
+        return PILImage.new("RGB", (4, 4)), 2025
+
+    def fake_diagnostic(pasture_stats, soil_stats):
+        diagnostics["pasture_stats"] = pasture_stats
+        return None
+
+    monkeypatch.setattr(analysis_tools, "resolve_feature", lambda *a, **k: rural_property)
+    monkeypatch.setattr(
+        analysis_tools,
+        "ee",
+        SimpleNamespace(Geometry=SimpleNamespace(MultiPolygon=lambda coords: object())),
+    )
+    monkeypatch.setattr(analysis_tools, "get_biomass", fake_get_biomass)
+    monkeypatch.setattr(analysis_tools, "get_gpw_biomass_image_annual", fake_gpw)
+    monkeypatch.setattr(
+        analysis_tools,
+        "retrieve_t2g_biomass_image",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("boletim não usa biomassa mensal")),
+    )
+    monkeypatch.setattr(
+        analysis_tools,
+        "retrieve_gpw_biomass_image",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("boletim usa o mapa anual com fallback")),
+    )
+    monkeypatch.setattr(analysis_tools, "retrieve_feature_images", lambda coords: [PILImage.new("RGB", (4, 4))])
+    monkeypatch.setattr(
+        analysis_tools,
+        "analyze_pasture_classification",
+        lambda **kwargs: SimpleNamespace(image=PILImage.new("RGB", (4, 4)), area_pasto_ha=210.0),
+    )
+    monkeypatch.setattr(analysis_tools, "analyze_pasture_age", lambda **kwargs: None)
+    monkeypatch.setattr(analysis_tools, "get_land_use_land_cover", lambda *a, **k: None)
+    monkeypatch.setattr(analysis_tools, "retrieve_feature_soil_texture_image", lambda *a, **k: None)
+    monkeypatch.setattr(analysis_tools, "get_soil_texture_stats", lambda **kwargs: None)
+    monkeypatch.setattr(analysis_tools, "query_topographic_stats", lambda **kwargs: None)
+    monkeypatch.setattr(analysis_tools, "estimate_pasture_biomass_history", lambda **kwargs: None)
+    monkeypatch.setattr(analysis_tools, "get_rain_onset", lambda *a, **k: None)
+    monkeypatch.setattr(analysis_tools, "get_dry_season_onset", lambda *a, **k: None)
+    monkeypatch.setattr(analysis_tools, "estimate_temperature_outlook", lambda *a, **k: None)
+    monkeypatch.setattr(analysis_tools, "estimate_monthly_precipitation_outlook", lambda *a, **k: None)
+    monkeypatch.setattr(analysis_tools, "generate_boletim_diagnostic", fake_diagnostic)
+
+    story_kwargs = {}
+
+    def fake_build_story(*args, **kwargs):
+        story_kwargs.update(kwargs)
+        return []
+
+    monkeypatch.setattr(analysis_tools, "build_boletim_story", fake_build_story)
+    monkeypatch.setattr(analysis_tools, "render_document", lambda story: b"%PDF-fake")
+    monkeypatch.setattr(analysis_tools, "build_boletim_chat_summary", lambda *a, **k: "ok")
+
+    result = analysis_tools.generate_property_boletim(
+        run_context=None, feature_id=rural_property.id
+    )
+
+    assert result.files and result.files[0].content == b"%PDF-fake"
+    assert calls["biomass"]["period"] == "anual"
+    assert calls["map_year"] == 2025
+    assert story_kwargs["biomass_map_year"] == 2025
+    assert story_kwargs["biomass_map_image_bytes"] is not None
+    assert diagnostics["pasture_stats"].biomass_stats.period == "anual"
