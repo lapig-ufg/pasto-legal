@@ -17,8 +17,13 @@ from tool_errors import record_tool_error
 from domain.utils.feature_utils import resolve_feature
 from domain.schemas.feature import Feature
 from domain.services.geospatial.season_forecast import (
-    get_dry_season_onset as _get_dry_season_onset,
-    get_rain_onset as _get_rain_onset,
+    PHASE_DRY,
+    PHASE_RAINY,
+    STATUS_DATABASE_ERROR,
+    STATUS_NO_SEASON,
+    STATUS_NOT_CONFIGURED,
+    RainSeasonLookup,
+    get_rain_season,
 )
 
 
@@ -395,19 +400,160 @@ def get_daily_precipitation_forecast(
         log_error(f"get_daily_precipitation_forecast: {e}", exc_info=True)
         return ToolResult(content=_unexpected_error(e))
 
+_SEASON_DISCLAIMER = (
+    "These are climatological medians (P50) from historical data, not a "
+    "forecast for a specific year; the actual timing can vary by weeks."
+)
+
+
+def _season_date_text(
+    season_date: datetime.date | None, doy: int | None
+) -> str:
+    """Formats a climatological date and its day-of-year, when available."""
+    if season_date is None:
+        return "an unknown date"
+    if doy is None:
+        return season_date.isoformat()
+    return f"{season_date.isoformat()} (DOY {doy})"
+
+
+def _season_lookup_error(
+    lookup: RainSeasonLookup, what: str, property_obj: Feature,
+    latitude: float, longitude: float,
+) -> str | None:
+    """Friendly text for lookups that did not produce a season."""
+    if lookup.status == STATUS_NOT_CONFIGURED:
+        return (
+            f"{what} for property {property_obj.id} is unavailable: the "
+            "rain-season climatology database is not configured on this "
+            "server (POSTGRES_* environment variables are missing)."
+        )
+    if lookup.status == STATUS_DATABASE_ERROR:
+        return (
+            f"{what} for property {property_obj.id} is temporarily "
+            "unavailable because the rain-season climatology database could "
+            "not be reached. Please try again later."
+        )
+    if lookup.status == STATUS_NO_SEASON:
+        return (
+            f"No rain season is defined for property {property_obj.id} "
+            f"({latitude:.4f}, {longitude:.4f}) in the climatology: the point "
+            "is outside the mapped domain or has no seasonal cycle."
+        )
+    return None
+
+
+def _rain_season_onset_content(
+    lookup: RainSeasonLookup,
+    property_obj: Feature,
+    latitude: float,
+    longitude: float,
+) -> str:
+    error = _season_lookup_error(
+        lookup, "Rain-season onset", property_obj, latitude, longitude
+    )
+    if error is not None:
+        return error
+
+    start = _season_date_text(lookup.start_date, lookup.start_doy)
+    end = _season_date_text(lookup.end_date, lookup.end_doy)
+    location = f"property {property_obj.id} ({latitude:.4f}, {longitude:.4f})"
+
+    if lookup.phase == PHASE_RAINY:
+        return (
+            f"The rainy season is already underway for {location}. It "
+            f"typically begins around {start} and ends around {end}. "
+            f"{_SEASON_DISCLAIMER}"
+        )
+    if lookup.phase == PHASE_DRY:
+        return (
+            f"The next rainy season for {location} is expected to begin "
+            f"around {start} and end around {end}. {_SEASON_DISCLAIMER}"
+        )
+
+    if lookup.start_date is None:
+        return (
+            f"The rainy season end for {location} is expected around {end}. "
+            "The start date is not available in the climatology. "
+            f"{_SEASON_DISCLAIMER}"
+        )
+    return (
+        f"The most recent rainy season for {location} began around {start}. "
+        "The end date is not available in the climatology. "
+        f"{_SEASON_DISCLAIMER}"
+    )
+
+
+def _rain_season_end_content(
+    lookup: RainSeasonLookup,
+    property_obj: Feature,
+    latitude: float,
+    longitude: float,
+) -> str:
+    error = _season_lookup_error(
+        lookup, "Rain-season end", property_obj, latitude, longitude
+    )
+    if error is not None:
+        return error
+
+    start = _season_date_text(lookup.start_date, lookup.start_doy)
+    end = _season_date_text(lookup.end_date, lookup.end_doy)
+    location = f"property {property_obj.id} ({latitude:.4f}, {longitude:.4f})"
+
+    if lookup.phase == PHASE_RAINY:
+        return (
+            f"The current rainy season for {location} is expected to end "
+            f"around {end}; it began around {start}. {_SEASON_DISCLAIMER}"
+        )
+    if lookup.phase == PHASE_DRY:
+        return (
+            f"The dry season is currently underway for {location}. The next "
+            f"rainy season is expected to begin around {start} and end around "
+            f"{end}. {_SEASON_DISCLAIMER}"
+        )
+
+    if lookup.end_date is None:
+        return (
+            f"The end of the rainy season is not available in the "
+            f"climatology for {location}."
+        )
+    return (
+        f"The next rain-season end for {location} is expected around {end}. "
+        "The start date is not available in the climatology. "
+        f"{_SEASON_DISCLAIMER}"
+    )
+
+
 @tool()
 def get_rain_season_onset_forecast(
     run_context: RunContext, feature_id: str
 ) -> ToolResult:
     """
-    Predicts the start date of the rainy season for the rural property.
+    Gives the typical (climatological) start date of the rainy season for the
+    rural property.
+
+    The value comes from a 0.1-degree historical climatology: it is the median
+    day-of-year on which the rain season starts (P50 over the years), not a
+    forecast for a specific year. The actual onset can vary by weeks.
+
+    Use this when the user asks when the rains start/return (e.g. "quando
+    começa a chuva?", "quando volta a chover?"). Do not use it for a specific
+    day's rain (use `get_daily_precipitation_forecast`) or for monthly totals
+    (use `get_monthly_precipitation_forecast`).
+
+    If the rainy season is already underway, the answer says so and also gives
+    the expected end date. If the location has no defined rain season, the tool
+    explains that instead of returning a fake date. A missing database
+    configuration or an unreachable database returns a friendly message and
+    does not break the run.
 
     params:
         feature_id (str): Identifier (id) of the registered feature.
 
     Return:
-        ToolResult: Predicted rain onset date (YYYY-MM-DD), or a message
-        indicating the rainy season has already begun / is unavailable.
+        ToolResult: Text with the typical rain-season start date (YYYY-MM-DD,
+        plus DOY), the expected season window when available, and a note that
+        the value is a climatological median.
     """
     try:
         log_debug(f"get_rain_season_onset_forecast: feature_id={feature_id}")
@@ -417,15 +563,15 @@ def get_rain_season_onset_forecast(
             return ToolResult(content=_feature_not_found(feature_id))
         latitude, longitude = property_obj.get_centroid()
 
-        today = datetime.date.today()
-        result = _get_rain_onset(latitude, longitude, today)
-
-        content = (
-            f"Rain onset forecast for property {property_obj.id} "
-            f"({latitude:.4f}, {longitude:.4f}): {result}"
+        lookup = get_rain_season(latitude, longitude, datetime.date.today())
+        content = _rain_season_onset_content(
+            lookup, property_obj, latitude, longitude
         )
 
-        log_debug(f"get_rain_season_onset_forecast: {result} ({property_obj.id})")
+        log_debug(
+            f"get_rain_season_onset_forecast: status={lookup.status} "
+            f"phase={lookup.phase} ({property_obj.id})"
+        )
         return ToolResult(content=content)
 
     except Exception as e:
@@ -438,15 +584,32 @@ def get_dry_season_onset_forecast(
     run_context: RunContext, feature_id: str
 ) -> ToolResult:
     """
-    Predicts the start date of the dry season (end of rains) for the rural property.
+    Gives the typical (climatological) end date of the rainy season -- i.e.
+    the start of the dry season -- for the rural property.
+
+    The value comes from a 0.1-degree historical climatology: it is the median
+    day-of-year on which the rain season ends (P50 over the years), not a
+    forecast for a specific year. The actual end can vary by weeks.
+
+    Use this when the user asks when the rains stop/end or when the dry season
+    starts (e.g. "quando termina a chuva?", "quando começa a seca?"). Do not use
+    it for a specific day's rain (use `get_daily_precipitation_forecast`) or for
+    monthly totals (use `get_monthly_precipitation_forecast`).
+
+    While the rainy season is underway, the answer gives the expected end date
+    and when that season began. During the dry season it says so and gives the
+    next season's expected end. If the location has no defined rain season, the
+    tool explains that instead of returning a fake date. A missing database
+    configuration or an unreachable database returns a friendly message and
+    does not break the run.
 
     params:
         feature_id (str): Identifier (id) of the registered feature.
 
     Return:
-        ToolResult: Predicted dry-season onset date (YYYY-MM-DD), or a
-        message indicating the dry season is underway / the forecast
-        horizon does not extend far enough.
+        ToolResult: Text with the typical rain-season end date (YYYY-MM-DD,
+        plus DOY), the season window when available, and a note that the value
+        is a climatological median.
     """
     try:
         log_debug(f"get_dry_season_onset_forecast: feature_id={feature_id}")
@@ -456,15 +619,15 @@ def get_dry_season_onset_forecast(
             return ToolResult(content=_feature_not_found(feature_id))
         latitude, longitude = property_obj.get_centroid()
 
-        today = datetime.date.today()
-        result = _get_dry_season_onset(latitude, longitude, today)
-
-        content = (
-            f"Dry season onset forecast for property {property_obj.id} "
-            f"({latitude:.4f}, {longitude:.4f}): {result}"
+        lookup = get_rain_season(latitude, longitude, datetime.date.today())
+        content = _rain_season_end_content(
+            lookup, property_obj, latitude, longitude
         )
 
-        log_debug(f"get_dry_season_onset_forecast: {result} ({property_obj.id})")
+        log_debug(
+            f"get_dry_season_onset_forecast: status={lookup.status} "
+            f"phase={lookup.phase} ({property_obj.id})"
+        )
         return ToolResult(content=content)
 
     except Exception as e:

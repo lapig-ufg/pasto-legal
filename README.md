@@ -131,7 +131,7 @@ graph TD
 | **Satellite data** | Google Earth Engine, MapBiomas Collections (biomass, LULC, pasture age), Sentinel-2, Landsat |
 | **Property registry** | SICAR public API + DuckDB spatial queries on local Parquet files |
 | **Web framework** | FastAPI (WhatsApp webhook, via Semente) + Streamlit (web UI, via Semente) |
-| **Database** | PostgreSQL (prod) / SQLite (dev) via SQLAlchemy + DuckDB (geospatial) + PgVector/ChromaDb (knowledge base) |
+| **Database** | PostgreSQL + PostGIS (rain-season climatology; prod) / SQLite (dev) via SQLAlchemy + DuckDB (geospatial) + PgVector/ChromaDb (knowledge base) |
 | **Caching / queue** | Redis / Valkey |
 | **Data validation** | Pydantic v2 |
 
@@ -190,6 +190,7 @@ Edit `.env` and fill in:
 | `GEE_PROJECT` | Google Earth Engine project ID |
 | `GEE_SERVICE_ACCOUNT` | GEE service account email |
 | `GEE_KEY_FILE` | Path to the GEE service account JSON key |
+| `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DBNAME` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | PostGIS database with the rain-season climatology (`geo.start_rain_season` / `geo.end_rain_season`). Required by the season forecast tools even when `DATABASE_TYPE=sqlite`; when unset they return a friendly message instead of failing. |
 
 Model selection comes from `semente.yaml` (`models:` block) and can be overridden with `PRIMARY_MODEL_*` / `FALLBACK_*` env vars. To use a local model via Ollama instead of Gemini, see `examples/echo_domain/.env.example` in the [Semente repository](https://github.com/lapig-ufg/semente) for the Ollama variables.
 
