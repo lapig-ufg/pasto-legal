@@ -19,7 +19,9 @@ from domain.services.video import gif_bytes_to_mp4_bytes
 from domain.services.geospatial.image import append_continuous_colorbar, draw_corner_label
 from domain.services.geospatial.gee import (
     BIOMASS_VIDEO_PALETTE,
+    BiomassPeriodUnavailable,
     get_biomass,
+    get_gpw_biomass_image_annual,
     retrieve_feature_images,
     retrieve_gpw_biomass_image,
     retrieve_t2g_biomass_image,
@@ -27,7 +29,9 @@ from domain.services.geospatial.gee import (
     retrieve_feature_soil_texture_image,
     get_soil_texture_stats,
     query_topographic_stats,
+    _annual_year_candidates,
     _latest_complete_reference_month,
+    _resolve_requested_month,
     )
 from domain.services.geospatial.land_use import get_land_use_land_cover
 from domain.services.geospatial.pasture_classification import (
@@ -172,7 +176,8 @@ def generate_biomass_image(
             # `_target_*` is the effective reference month itself.
             used_fallback = (_target_year, _target_month) != (requested_year, requested_month)
             result_text = (
-                "Legenda: Acumulado de biomassa no mês de referência. "
+                "Legenda: Acumulado de biomassa no mês de referência, em t/ha "
+                "(densidade — não é o total da propriedade). "
                 "Azul claro (Alta concentração) a Roxo escuro (Baixa concentração). "
                 f"Data referência: mês {_target_month}, ano {_target_year}."
             )
@@ -205,7 +210,8 @@ def generate_biomass_image(
         log_debug(f"generate_biomass_image: mapa mapbiomas gerado ({selected_property.id}, {gpw_year})")
         return ToolResult(
             content=(
-                "Legenda: Acumulado de biomassa no ano de referência. "
+                "Legenda: Acumulado de biomassa no ano de referência, em t/ha/ano "
+                "(densidade — não é o total da propriedade). "
                 "Azul claro (Alta concentração) a Roxo escuro (Baixa concentração). "
                 f"Data referência: ano {gpw_year}."
             ),
@@ -506,15 +512,19 @@ def generate_soil_texture_image(run_context: RunContext, feature_id: str) -> Too
 @tool(tool_hooks=[_require_registered_property])
 def get_pasture_stats(run_context: RunContext, feature_id: str):
     """
-    Recupera estatísticas de biomassa, idade da pastagem e classificação de uso
-    do solo para a referência mais recente disponível. Cada indicador usa a
-    estimativa mais atual e, quando ela não pode ser calculada, o mapeamento
-    oficial do MapBiomas.
+    Recupera estatísticas compostas de biomassa, idade da pastagem e
+    classificação de uso do solo para a referência mais recente disponível.
+    Cada indicador usa a estimativa mais atual e, quando ela não pode ser
+    calculada, o mapeamento oficial do MapBiomas.
+
+    A biomassa aqui é a mais recente (mensal quando existe). Para capacidade de
+    suporte, Unidade Animal (UA) ou qualquer conta que exija o TOTAL ANUAL, use
+    `get_biomass_value_annual` em vez desta ferramenta.
 
     Use esta ferramenta quando o usuário perguntar sobre:
-    - Quantidade de biomassa disponível.
     - Classificação de uso do solo (LULC) incluindo: Silvicultura, Cana, Soja, Arroz, Café, Citrus, etc.
     - Idade da pastagem.
+    - Um panorama geral da propriedade.
 
     params:
         feature_id (str): Identificador (id) da feição registrada.
@@ -550,6 +560,371 @@ def get_pasture_stats(run_context: RunContext, feature_id: str):
         return ToolResult(content=str(new_pasture_stats))
     except Exception as e:
         log_error(f"get_pasture_stats: {e}")
+        return ToolResult(content=_unexpected_error(e))
+
+
+def _biomass_fallback_note(
+    effective_year: int,
+    effective_month: int | None,
+    requested_year: int,
+    requested_month: int | None,
+    period: str,
+) -> str:
+    """Aviso explícito quando o período efetivo difere do pedido."""
+    if period == "anual":
+        if effective_year == requested_year:
+            return ""
+        if requested_year >= datetime.date.today().year:
+            return (
+                f"O ano de {requested_year} ainda não tem total anual completo; "
+                f"usando o ano de {effective_year}."
+            )
+        return (
+            f"Não havia total anual disponível para {requested_year}; "
+            f"usando o ano de {effective_year} (fallback)."
+        )
+
+    if effective_year == requested_year and effective_month == requested_month:
+        return ""
+    if (requested_year, requested_month) >= (
+        datetime.date.today().year,
+        datetime.date.today().month,
+    ):
+        return (
+            f"O mês de {requested_month:02d}/{requested_year} ainda está em coleta; "
+            f"usando {effective_month:02d}/{effective_year}."
+        )
+    return (
+        f"Não havia dados mensais para {requested_month:02d}/{requested_year}; "
+        f"usando {effective_month:02d}/{effective_year} (fallback)."
+    )
+
+
+def _validate_month(month: int | None) -> str | None:
+    if month is not None and not 1 <= month <= 12:
+        return "Período inválido: o mês deve estar entre 1 (janeiro) e 12 (dezembro)."
+    return None
+
+
+@tool(tool_hooks=[_require_registered_property])
+def get_biomass_value_monthly(
+    run_context: RunContext,
+    feature_id: str,
+    month: int | None = None,
+    year: int | None = None,
+) -> ToolResult:
+    """
+    Recupera o valor TOTAL de biomassa (toneladas) acumulada em um mês, usando
+    exclusivamente a série mensal T2G.
+
+    Use esta ferramenta quando o usuário pedir a biomassa de um mês específico
+    ou a biomassa mensal mais recente.
+
+    O resultado traz:
+    - total de biomassa em TONELADAS da área analisada (NÃO é t/ha);
+    - área de pastagem considerada (ha);
+    - densidade média (t/ha/mês).
+
+    Se não houver dado no mês pedido, tenta até 2 meses anteriores (3 meses no
+    total) e informa qual mês foi efetivamente usado. Nunca usa o produto anual.
+
+    params:
+        feature_id (str): Identificador (id) da feição registrada.
+        month (int, optional): Mês de referência (1 a 12). Padrão: último mês completo.
+        year (int, optional): Ano de referência. Padrão: ano do último mês completo.
+
+    Return:
+        ToolResult: Total em toneladas, área de pastagem e densidade média.
+    """
+    log_debug(
+        f"get_biomass_value_monthly: feature_id={feature_id}, month={month}, year={year}"
+    )
+    validation_error = _validate_month(month)
+    if validation_error:
+        return ToolResult(content=validation_error)
+
+    try:
+        selected_property = resolve_feature(run_context, feature_id)
+        if selected_property is None:
+            log_warning(f"Feição não encontrada: {feature_id}")
+            return ToolResult(content=_feature_not_found(feature_id))
+
+        today = datetime.date.today()
+        intended_year, intended_month = _resolve_requested_month(month, year)
+        if (intended_year, intended_month) > (today.year, today.month):
+            return ToolResult(
+                content=(
+                    f"Período inválido: {intended_month:02d}/{intended_year} está no futuro. "
+                    "Informe um mês/ano igual ou anterior ao atual."
+                )
+            )
+
+        roi = ee.Geometry.MultiPolygon(selected_property.get_coords())
+        stats = get_biomass(
+            roi,
+            month=month,
+            year=year,
+            feature_key=_cache_key_for(selected_property),
+            period="mensal",
+            max_fallbacks=2,
+        )
+        note = _biomass_fallback_note(
+            stats.observation_year,
+            stats.observation_month,
+            intended_year,
+            intended_month,
+            "mensal",
+        )
+        content = f"{note}\n\n{stats}" if note else str(stats)
+
+        log_debug(
+            f"get_biomass_value_monthly: stats recuperadas "
+            f"({selected_property.id}, {stats.observation_month}/{stats.observation_year})"
+        )
+        return ToolResult(content=content)
+    except BiomassPeriodUnavailable as e:
+        log_warning(f"get_biomass_value_monthly: {e}")
+        return ToolResult(content=str(e))
+    except Exception as e:
+        log_error(f"get_biomass_value_monthly: {e}")
+        return ToolResult(content=_unexpected_error(e))
+
+
+@tool(tool_hooks=[_require_registered_property])
+def get_biomass_value_annual(
+    run_context: RunContext,
+    feature_id: str,
+    year: int | None = None,
+) -> ToolResult:
+    """
+    Recupera o valor TOTAL de biomassa (toneladas) de um ano completo, usando
+    exclusivamente o produto anual (Global Pasture Watch).
+
+    Use esta ferramenta para capacidade de suporte, Unidade Animal (UA) e
+    qualquer conta que exija forragem total anual.
+
+    Regras:
+    - O ano corrente NUNCA é usado: ele ainda não tem série anual completa.
+    - Se o ano pedido não existir, tenta até 2 anos anteriores.
+    - O resultado informa o ano efetivamente usado.
+
+    O resultado traz:
+    - total de biomassa em TONELADAS da área analisada (NÃO é t/ha);
+    - área de pastagem considerada (ha);
+    - densidade média (t/ha/ano).
+
+    params:
+        feature_id (str): Identificador (id) da feição registrada.
+        year (int, optional): Ano de referência. Padrão: último ano completo disponível.
+
+    Return:
+        ToolResult: Total anual em toneladas, área de pastagem e densidade média.
+    """
+    log_debug(f"get_biomass_value_annual: feature_id={feature_id}, year={year}")
+    try:
+        selected_property = resolve_feature(run_context, feature_id)
+        if selected_property is None:
+            log_warning(f"Feição não encontrada: {feature_id}")
+            return ToolResult(content=_feature_not_found(feature_id))
+
+        today = datetime.date.today()
+        if year is not None and year > today.year:
+            return ToolResult(
+                content=(
+                    f"Período inválido: {year} está no futuro. "
+                    "Informe um ano igual ou anterior ao atual."
+                )
+            )
+
+        roi = ee.Geometry.MultiPolygon(selected_property.get_coords())
+        stats = get_biomass(
+            roi,
+            year=year,
+            feature_key=_cache_key_for(selected_property),
+            period="anual",
+            max_fallbacks=2,
+        )
+        intended_year = (
+            int(year) if year is not None else _annual_year_candidates(None, 2)[0]
+        )
+        note = _biomass_fallback_note(
+            stats.observation_year,
+            None,
+            intended_year,
+            None,
+            "anual",
+        )
+        content = f"{note}\n\n{stats}" if note else str(stats)
+
+        log_debug(
+            f"get_biomass_value_annual: stats recuperadas "
+            f"({selected_property.id}, {stats.observation_year})"
+        )
+        return ToolResult(content=content)
+    except BiomassPeriodUnavailable as e:
+        log_warning(f"get_biomass_value_annual: {e}")
+        return ToolResult(content=str(e))
+    except Exception as e:
+        log_error(f"get_biomass_value_annual: {e}")
+        return ToolResult(content=_unexpected_error(e))
+
+
+@tool(tool_hooks=[_require_registered_property])
+def get_biomass_image_monthly(
+    run_context: RunContext,
+    feature_id: str,
+    month: int | None = None,
+    year: int | None = None,
+) -> ToolResult:
+    """
+    Gera o mapa de biomassa mensal (T2G) da propriedade ou piquete.
+
+    Use quando o usuário pedir um mapa de biomassa de um mês ou o mapa mensal
+    mais recente. Se não houver dado no mês pedido, tenta até 2 meses anteriores.
+    Nunca usa o mapa anual como substituto.
+
+    A escala do mapa é DENSIDADE (t/ha), não o total da propriedade.
+
+    params:
+        feature_id (str): Identificador (id) da feição registrada.
+        month (int, optional): Mês de referência (1 a 12). Padrão: último mês completo.
+        year (int, optional): Ano de referência. Padrão: ano do último mês completo.
+
+    Return:
+        ToolResult: Mapa PNG em t/ha e a data efetivamente usada.
+    """
+    log_debug(
+        f"get_biomass_image_monthly: feature_id={feature_id}, month={month}, year={year}"
+    )
+    validation_error = _validate_month(month)
+    if validation_error:
+        return ToolResult(content=validation_error)
+
+    try:
+        selected_property = resolve_feature(run_context, feature_id)
+        if selected_property is None:
+            log_warning(f"Feição não encontrada: {feature_id}")
+            return ToolResult(content=_feature_not_found(feature_id))
+
+        today = datetime.date.today()
+        intended_year, intended_month = _resolve_requested_month(month, year)
+        if (intended_year, intended_month) > (today.year, today.month):
+            return ToolResult(
+                content=(
+                    f"Período inválido: {intended_month:02d}/{intended_year} está no futuro. "
+                    "Informe um mês/ano igual ou anterior ao atual."
+                )
+            )
+
+        result = retrieve_t2g_biomass_image(
+            selected_property.get_coords(),
+            intended_month,
+            intended_year,
+            feature_key=_cache_key_for(selected_property),
+            max_fallbacks=2,
+        )
+        if result is None:
+            return ToolResult(
+                content=(
+                    f"Não há dados mensais de biomassa para "
+                    f"{intended_month:02d}/{intended_year} nem para os 2 meses anteriores."
+                )
+            )
+
+        biomass_img, target_year, target_month = result
+        note = _biomass_fallback_note(
+            target_year, target_month, intended_year, intended_month, "mensal"
+        )
+        text = (
+            "Mapa de biomassa mensal (T2G). A escala é em t/ha (densidade), "
+            f"não é o total da propriedade. Data referência: mês {target_month}, "
+            f"ano {target_year}."
+        )
+        if note:
+            text = f"{note} {text}"
+
+        buffer = BytesIO()
+        biomass_img.save(buffer, format="PNG")
+        log_debug(
+            f"get_biomass_image_monthly: mapa gerado "
+            f"({selected_property.id}, {target_month}/{target_year})"
+        )
+        return ToolResult(content=text, images=[Image(content=buffer.getvalue())])
+    except Exception as e:
+        log_error(f"get_biomass_image_monthly: {e}")
+        return ToolResult(content=_unexpected_error(e))
+
+
+@tool(tool_hooks=[_require_registered_property])
+def get_biomass_image_annual(
+    run_context: RunContext,
+    feature_id: str,
+    year: int | None = None,
+) -> ToolResult:
+    """
+    Gera o mapa de biomassa anual (Global Pasture Watch) da propriedade ou piquete.
+
+    Use quando o usuário pedir um mapa de biomassa de um ano inteiro. O ano
+    corrente nunca é usado; se o ano pedido não existir, tenta até 2 anos
+    anteriores e informa o ano efetivamente usado. Nunca usa o mapa mensal como
+    substituto.
+
+    A escala do mapa é DENSIDADE (t/ha/ano), não o total da propriedade.
+
+    params:
+        feature_id (str): Identificador (id) da feição registrada.
+        year (int, optional): Ano de referência. Padrão: último ano completo disponível.
+
+    Return:
+        ToolResult: Mapa PNG em t/ha/ano e o ano efetivamente usado.
+    """
+    log_debug(f"get_biomass_image_annual: feature_id={feature_id}, year={year}")
+    try:
+        selected_property = resolve_feature(run_context, feature_id)
+        if selected_property is None:
+            log_warning(f"Feição não encontrada: {feature_id}")
+            return ToolResult(content=_feature_not_found(feature_id))
+
+        today = datetime.date.today()
+        if year is not None and year > today.year:
+            return ToolResult(
+                content=(
+                    f"Período inválido: {year} está no futuro. "
+                    "Informe um ano igual ou anterior ao atual."
+                )
+            )
+
+        biomass_img, target_year = get_gpw_biomass_image_annual(
+            selected_property.get_coords(),
+            year=year,
+            feature_key=_cache_key_for(selected_property),
+            max_fallbacks=2,
+        )
+        intended_year = (
+            int(year) if year is not None else _annual_year_candidates(None, 2)[0]
+        )
+        note = _biomass_fallback_note(
+            target_year, None, intended_year, None, "anual"
+        )
+        text = (
+            "Mapa de biomassa anual (GPW). A escala é em t/ha/ano (densidade), "
+            f"não é o total da propriedade. Data referência: ano {target_year}."
+        )
+        if note:
+            text = f"{note} {text}"
+
+        buffer = BytesIO()
+        biomass_img.save(buffer, format="PNG")
+        log_debug(
+            f"get_biomass_image_annual: mapa gerado "
+            f"({selected_property.id}, {target_year})"
+        )
+        return ToolResult(content=text, images=[Image(content=buffer.getvalue())])
+    except BiomassPeriodUnavailable as e:
+        log_warning(f"get_biomass_image_annual: {e}")
+        return ToolResult(content=str(e))
+    except Exception as e:
+        log_error(f"get_biomass_image_annual: {e}")
         return ToolResult(content=_unexpected_error(e))
 
 
@@ -747,7 +1122,7 @@ def get_pasture_biomass_history(run_context: RunContext, feature_id: str) -> Too
         feature_id (str): Identificador (id) da feição registrada.
 
     Return:
-        ToolResult: Tabela ano -> biomassa média (t/ha) e um gráfico de tendência em PNG.
+        ToolResult: Tabela ano -> densidade média (t/ha/ano) e um gráfico de tendência em PNG.
     """
     log_debug(f"get_pasture_biomass_history: feature_id={feature_id}")
     try:
@@ -762,12 +1137,16 @@ def get_pasture_biomass_history(run_context: RunContext, feature_id: str) -> Too
         )
 
         lines = [
-            f"- {year}: {value} t/ha" if not math.isnan(value) else f"- {year}: sem pastagem mapeada"
+            f"- {year}: {value} t/ha/ano"
+            if not math.isnan(value)
+            else f"- {year}: sem pastagem mapeada"
             for year, value in sorted(result["yearly_avg_t_ha"].items())
         ]
 
         content = (
-            f"Biomassa seca média de pastagem por ano ({result['history_start_year']}-{result['history_end_year']}):\n"
+            "Biomassa seca média de pastagem por ano "
+            f"({result['history_start_year']}-{result['history_end_year']}), "
+            "em densidade (t/ha/ano — não é o total da propriedade):\n"
             + "\n".join(lines)
         )
 

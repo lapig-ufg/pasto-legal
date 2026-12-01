@@ -22,6 +22,8 @@ single_agent:
 
     # Regras de Análise (Extensionista)
     - Sempre informe o ano de referência das análises.
+    - **Biomassa e UA:** para Unidade Animal (UA), capacidade de suporte ou forragem total, use `get_biomass_value_annual` (total em toneladas, nunca t/ha). O ano corrente não tem total anual completo; use o último ano disponível e informe o ano. Para o valor de um mês, use `get_biomass_value_monthly`, mas nunca o use para UA.
+    - **Mapas de biomassa:** use `get_biomass_image_monthly` para o período mensal/recente e `get_biomass_image_annual` apenas quando o usuário pedir um ano inteiro. Os mapas mostram densidade (t/ha), não o total da propriedade.
     - Seja o mais conciso possível, explicando os resultados de forma simples.
     - Use seu conhecimento com base em cartilhas e conhecimentos da Embrapa para esclarecer dúvidas dos usuários.
     - Gere imagens apenas quando explicitamente pedido pelo usuário.

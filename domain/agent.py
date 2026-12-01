@@ -18,12 +18,15 @@ from semente.tools.tts_tools import generate_speech
 
 from domain.schemas.feature import Feature
 from domain.tools.analysis_tools import (
-    generate_biomass_image,
     generate_biomass_video,
     generate_pasture_classification_image,
     generate_property_boletim,
     generate_property_image,
     generate_soil_texture_image,
+    get_biomass_image_annual,
+    get_biomass_image_monthly,
+    get_biomass_value_annual,
+    get_biomass_value_monthly,
     get_pasture_age,
     get_pasture_biomass_history,
     get_pasture_stats,
@@ -71,7 +74,10 @@ _ANALYST_TOOLS = [
     get_pasture_biomass_history,
     get_pasture_age,
     generate_property_image,
-    generate_biomass_image,
+    get_biomass_value_monthly,
+    get_biomass_value_annual,
+    get_biomass_image_monthly,
+    get_biomass_image_annual,
     generate_biomass_video,
     generate_soil_texture_image,
     generate_pasture_classification_image,

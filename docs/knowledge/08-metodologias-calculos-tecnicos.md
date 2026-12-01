@@ -21,6 +21,8 @@ $$\text{Lotação Real (UA/ha)} = \frac{UA_{Total}}{\text{Área da Pastagem (ha)
 ### 8.1.3. Capacidade de Suporte Ideal e o Fator de Proteção
 O cálculo da capacidade de suporte ideal — ou seja, quantas cabeças o pasto realmente aguenta sem degradar — é o principal indicador de manejo gerado pelo sistema. Para isso, utiliza-se a métrica de forragem total disponível (obtida pelo Google Earth Engine em toneladas de Matéria Seca por ano).
 
+> **Importante:** a capacidade de suporte é sempre calculada com o **total anual** de biomassa, em toneladas. O valor mensal não é anualizado por multiplicação e não é usado para UA. Além disso, só existem totais anuais completos para anos passados; o ano corrente ainda não tem série anual fechada. O sistema usa o último ano completo disponível e informa o ano de referência (com fallback de até 2 anos quando necessário).
+
 A fórmula aplicada é:
 
 $$\text{Capacidade Ideal Total (UA)} = \frac{\text{Forragem Total Disponível (t MS/ano)}}{8,2}$$
