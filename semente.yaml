@@ -6,6 +6,7 @@ prompts_dir: domain/prompts
 channels: [whatsapp, streamlit]
 features:
   tts: true
+  first-contact: false
   interaction-assessment: true
   summarization: true
   guardrails: true
