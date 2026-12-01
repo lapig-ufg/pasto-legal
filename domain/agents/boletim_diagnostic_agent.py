@@ -32,6 +32,8 @@ nem "pasto maduro".
 Regras:
 - Texto corrido, em parágrafos — sem markdown, sem títulos, sem listas com marcadores.
 - Tom técnico mas acessível, dirigido ao produtor rural.
+- Sempre escreva valores numéricos com algarismos, nunca por extenso. Exemplos: "12,5 ha", "350 toneladas", "35%", "2.400 cabeças" — não "doze hectares", "trezentas e cinquenta toneladas" nem "trinta e cinco por cento".
+- Preserve os valores numéricos exatamente como vieram no resumo fornecido; não arredonde nem converta unidades por conta própria.
 - Nunca invente números que não estejam no resumo fornecido.
 - Se algum dado estiver ausente no resumo, não mencione lacunas explicitamente — apenas
   construa o diagnóstico com o que houver disponível.

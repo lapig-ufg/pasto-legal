@@ -327,6 +327,13 @@ def test_rows_with_percentage_recalculates_amounts_from_total_area():
     assert rows[1] == ["B", "150.0 ha", "75%"]
 
 
+def test_boletim_diagnostic_agent_requires_numerals_not_words():
+    from domain.agents.boletim_diagnostic_agent import _INSTRUCTIONS
+
+    assert "algarismos" in _INSTRUCTIONS
+    assert "por extenso" in _INSTRUCTIONS
+
+
 def test_build_boletim_story_explains_pasture_age_is_time_since_conversion():
     rural_property = _build_sample_property()
     stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
