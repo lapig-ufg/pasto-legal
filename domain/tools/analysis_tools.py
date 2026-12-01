@@ -44,7 +44,12 @@ from domain.services.geospatial.season_forecast import get_rain_onset, get_dry_s
 from domain.services.geospatial.climate_outlook import estimate_monthly_precipitation_outlook, estimate_temperature_outlook
 from domain.services.boletim_scripts import build_boletim_chat_summary, build_boletim_story, generate_boletim_diagnostic
 from domain.services.pdf_scripts import render_document
-from domain.schemas.property_stats import PastureStats, PropertyStats, TopographicStats
+from domain.schemas.property_stats import (
+    PASTURE_AGE_GUIDANCE,
+    PastureStats,
+    PropertyStats,
+    TopographicStats,
+)
 from domain.schemas.feature import Feature
 from domain.utils.feature_utils import resolve_feature
 import ee
@@ -178,7 +183,7 @@ def generate_biomass_image(
             result_text = (
                 "Legenda: Acumulado de biomassa no mês de referência, em t/ha "
                 "(densidade — não é o total da propriedade). "
-                "Azul claro (Alta concentração) a Roxo escuro (Baixa concentração). "
+                "Vermelho (Baixa concentração) a Verde escuro (Alta concentração). "
                 f"Data referência: mês {_target_month}, ano {_target_year}."
             )
             if used_fallback:
@@ -212,7 +217,7 @@ def generate_biomass_image(
             content=(
                 "Legenda: Acumulado de biomassa no ano de referência, em t/ha/ano "
                 "(densidade — não é o total da propriedade). "
-                "Azul claro (Alta concentração) a Roxo escuro (Baixa concentração). "
+                "Vermelho (Baixa concentração) a Verde escuro (Alta concentração). "
                 f"Data referência: ano {gpw_year}."
             ),
             images=[Image(content=buffer.getvalue())]
@@ -399,8 +404,8 @@ def generate_biomass_video(
                 f"{start_label} a {end_label}, sobre a imagem de satélite e com o "
                 "contorno da propriedade. Cada frame é o acumulado do mês indicado "
                 "no canto superior esquerdo (formato MM/AAAA), com barra de cores de "
-                "escala fixa entre os frames: Roxo escuro (Baixa concentração) a Azul "
-                f"claro (Alta concentração), variando de {round(global_min, 1)} a "
+                "escala fixa entre os frames: Vermelho (Baixa concentração) a Verde "
+                f"escuro (Alta concentração), variando de {round(global_min, 1)} a "
                 f"{round(global_max, 1)} ton/ha. Meses sem dados disponíveis foram "
                 "omitidos."
             ),
@@ -1206,6 +1211,7 @@ def get_pasture_age(run_context: RunContext, feature_id: str) -> ToolResult:
         content = (
             f"Idade da pastagem para {result.pred_year} ({source_note}):\n"
             + ("\n".join(lines) if lines else "Nenhuma área de pastagem mapeada.")
+            + f"\n\n{PASTURE_AGE_GUIDANCE}"
         )
 
         images = []

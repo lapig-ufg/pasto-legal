@@ -327,6 +327,21 @@ def test_rows_with_percentage_recalculates_amounts_from_total_area():
     assert rows[1] == ["B", "150.0 ha", "75%"]
 
 
+def test_build_boletim_story_explains_pasture_age_is_time_since_conversion():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+
+    story = _build_full_story(rural_property, stats)
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    assert "tempo desde a conversão" in text
+    assert "idade do capim" in text
+    assert "Tempo como Pastagem (anos)" in text
+
+
 def test_build_boletim_story_recalculates_age_amounts_from_pasture_area():
     rural_property = _build_sample_property()
     stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))

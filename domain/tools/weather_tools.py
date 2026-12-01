@@ -44,10 +44,20 @@ def _feature_not_found(feature_id: str) -> str:
     return f"Feição não encontrada: {feature_id}."
 
 
+_WEATHER_UNAVAILABLE_MESSAGE = (
+    "O serviço de previsão do tempo está indisponível no momento. "
+    "Tente novamente mais tarde."
+)
+
+
 def _unexpected_error(error: Exception) -> str:
-    message = f"Não foi possível concluir a operação: {error}."
-    record_tool_error(message)
-    return message
+    # Never expose the raw provider/SDK exception to the user or the model:
+    # errors such as ``float() argument must be ... not 'NaTType'`` are our
+    # problem, not something the producer can act on (and the harness guard
+    # would otherwise show it verbatim in the chat).
+    log_error(f"weather_tools: {error}", exc_info=True)
+    record_tool_error(_WEATHER_UNAVAILABLE_MESSAGE)
+    return _WEATHER_UNAVAILABLE_MESSAGE
 
 
 def _invalid_range(minimum: int, maximum: int, received: int) -> str:
@@ -98,7 +108,9 @@ def _monthly_precipitation(latitude: float, longitude: float, months: int) -> pd
         "monthly": "precipitation_mean",
         "forecast_days": months * 31,
     }
-    response = openmeteo.weather_api(SEASONAL_URL, params=params)[0]
+    response = openmeteo.weather_api(
+        SEASONAL_URL, params=params, timeout=_REQUEST_TIMEOUT_S
+    )[0]
     monthly = response.Monthly()
 
     return pd.DataFrame({
@@ -140,10 +152,16 @@ def _precipitation_so_far(
     }
 
     try:
-        response = openmeteo.weather_api(ARCHIVE_URL, params=params)[0]
+        response = openmeteo.weather_api(ARCHIVE_URL, params=params, timeout=_REQUEST_TIMEOUT_S)[0]
         values = response.Daily().Variables(0).ValuesAsNumpy()
     except Exception as e:
         log_warning(f"_precipitation_so_far: archive unavailable ({e})")
+        return None
+
+    if not np.isfinite(values).any():
+        # The archive can answer with an all-NaN window (lag/gap). Returning
+        # 0.0 here would look like "no rain fell" and overstate what is still
+        # available for planning, so signal unavailability instead.
         return None
 
     return float(np.nansum(values))
@@ -210,12 +228,16 @@ def get_monthly_precipitation_forecast(
         monthly_dataframe = _monthly_precipitation(latitude, longitude, months)
 
         lines = []
-        for _, row in monthly_dataframe.iterrows():
-            total_val = float(row["precipitation"])
-            if total_val != total_val:
-                total_val = 0.0
+        # ``itertuples`` keeps the row values as their native dtypes. With
+        # ``iterrows`` pandas turned a missing float32 value into ``NaT``,
+        # and the later ``float(NaT)`` made the whole tool fail with a parsing
+        # error whenever the seasonal model had a gap in the horizon.
+        for row in monthly_dataframe.itertuples(index=False):
+            if pd.isna(row.precipitation):
+                lines.append(f"{row.date:%Y-%m-%d}: sem previsão")
+                continue
             lines.append(
-                f"{row['date'].strftime('%Y-%m-%d')}: total {total_val:.1f} mm"
+                f"{row.date:%Y-%m-%d}: total {float(row.precipitation):.1f} mm"
             )
 
         content = (
@@ -277,12 +299,15 @@ def get_first_month_above_precipitation_threshold(
         already_fallen = _precipitation_so_far(latitude, longitude, today)
 
         candidates = []
-        for _, row in forecast.iterrows():
-            expected = float(row["precipitation"])
-            if expected != expected:  # NaN: month without data
+        for row in forecast.itertuples(index=False):
+            # Check for a missing month before converting to float: pandas
+            # exposes the missing float32 as NaT through the row mapping and
+            # ``float(NaT)`` raises TypeError.
+            if pd.isna(row.precipitation):
                 continue
+            expected = float(row.precipitation)
 
-            month = row["date"].date()
+            month = row.date.date()
             available, note = _available_rain(month, expected, today, already_fallen)
             candidates.append((month, available, note))
 

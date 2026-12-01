@@ -7,6 +7,7 @@ from reportlab.platypus import Flowable
 
 from domain.schemas.feature import Feature
 from domain.schemas.property_stats import (
+    PASTURE_AGE_MEANING,
     AgeData,
     AgeStats,
     BiomassStats,
@@ -158,12 +159,13 @@ def _build_age_blocks(
 ) -> List[Flowable]:
     blocks: List[Flowable] = [pdf.subsection_title("Idade da Pastagem")]
     if pasture_stats and pasture_stats.age_stats and pasture_stats.age_stats.data:
+        blocks.append(pdf.placeholder_note(PASTURE_AGE_MEANING))
         blocks.append(pdf.placeholder_note(f"Ano de referência: {pasture_stats.age_stats.observation_year}."))
         total_area = pasture_area_ha
         if total_area is None:
             total_area = _pasture_area_from_lulc(pasture_stats)
         blocks.append(pdf.data_table(
-            ["Faixa de Idade", "Área", "Percentual"],
+            ["Tempo como Pastagem (anos)", "Área", "Percentual"],
             _rows_with_percentage(
                 [(item.age, item.amount) for item in pasture_stats.age_stats.data],
                 total_area=total_area,

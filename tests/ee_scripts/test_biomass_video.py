@@ -270,3 +270,59 @@ def test_retrieve_t2g_biomass_video_real_gee():
     (out_dir / "biomass_video_test.gif").write_bytes(dated_gif_bytes)
     if _FFMPEG_AVAILABLE:
         (out_dir / "biomass_video_test.mp4").write_bytes(mp4_bytes)
+
+
+# --- Paleta do vídeo x mapas estáticos ---
+def test_video_palette_matches_the_static_biomass_maps():
+    from domain.services.geospatial.gee import BIOMASS_VIDEO_PALETTE
+    from domain.services.geospatial.raster_render import BIOMASS_PALETTE
+
+    assert BIOMASS_VIDEO_PALETTE == BIOMASS_PALETTE
+    assert BIOMASS_VIDEO_PALETTE[0] == "#f75639"  # vermelho = baixa biomassa
+    assert BIOMASS_VIDEO_PALETTE[-1] == "#0b391f"  # verde escuro = alta biomassa
+
+
+def test_generate_biomass_video_legend_describes_red_to_green(monkeypatch):
+    from domain.tools import analysis_tools
+
+    class _Property:
+        id = "CAR-1"
+
+        def get_coords(self):
+            return [[[[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.0, 0.0]]]]
+
+        def get_metadata(self, key):
+            return "CAR-1" if key == "car_code" else None
+
+    monkeypatch.setattr(
+        analysis_tools, "resolve_feature", lambda *args, **kwargs: _Property()
+    )
+    monkeypatch.setattr(
+        analysis_tools,
+        "retrieve_t2g_biomass_video",
+        lambda **kwargs: (
+            b"GIF89a", (2025, 1), (2025, 2), [(2025, 1), (2025, 2)], 1.0, 9.0,
+        ),
+    )
+    monkeypatch.setattr(
+        analysis_tools,
+        "_overlay_fixed_colorbar",
+        lambda gif_bytes, **kwargs: gif_bytes,
+    )
+    monkeypatch.setattr(
+        analysis_tools, "gif_bytes_to_mp4_bytes", lambda gif_bytes: b"mp4"
+    )
+
+    result = analysis_tools.generate_biomass_video(
+        run_context=None,
+        feature_id="CAR-1",
+        start_year=2025,
+        start_month=1,
+        end_year=2025,
+        end_month=2,
+    )
+
+    assert "Vermelho" in result.content
+    assert "Verde" in result.content
+    assert "Roxo" not in result.content
+    assert "Azul" not in result.content

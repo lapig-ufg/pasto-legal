@@ -896,6 +896,8 @@ def get_gpw_biomass_image_annual(
 
 BIOMASS_VIDEO_MIN_YEAR = 2025
 
+# The video must use exactly the same ramp as the static biomass maps, so the
+# same quantity never changes colour between products (red = low, green = high).
 BIOMASS_VIDEO_PALETTE = _BIOMASS_PALETTE
 
 

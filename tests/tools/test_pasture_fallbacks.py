@@ -106,3 +106,29 @@ def test_get_pasture_stats_composes_the_individual_analyses(monkeypatch):
     assert "Biomassa" in result.content
     assert "idade" in result.content.lower()
     assert "LULC" in result.content
+    # The agent must learn the meaning of the age data at runtime, from the
+    # tool result (not from the tool description).
+    assert "não a idade do capim" in result.content
+    assert "tempo desde a conversão" in result.content
+
+
+def test_get_pasture_age_result_includes_the_interpretation_guidance(monkeypatch):
+    monkeypatch.setattr(
+        analysis_tools, "resolve_feature", lambda *args, **kwargs: _property()
+    )
+    monkeypatch.setattr(analysis_tools.ee.Geometry, "MultiPolygon", lambda coords: "roi")
+    monkeypatch.setattr(
+        analysis_tools,
+        "analyze_pasture_age",
+        lambda **kwargs: AgeAnalysis(
+            stats=_age_stats(), image=None, pred_year=2024,
+            train_year=None, source="mapbiomas",
+        ),
+    )
+
+    result = analysis_tools.get_pasture_age(run_context=None, feature_id="CAR-1")
+
+    assert "Idade da pastagem para 2024" in result.content
+    assert "não a idade do capim" in result.content
+    assert "tempo desde a conversão" in result.content
+    assert "a área é pastagem há X anos" in result.content

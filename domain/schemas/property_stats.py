@@ -17,6 +17,25 @@ _MONTH_NAMES_PT = {
     12: "Dezembro",
 }
 
+# Meaning of the MapBiomas pasture-age layer. It is the time an area has been
+# pasture (time since conversion), NOT the age of the grass/current pasture.
+# The explanation is intentionally returned at runtime (tool results, PDF note
+# and diagnostic prompt) instead of being part of a tool description.
+PASTURE_AGE_MEANING = (
+    "A idade da pastagem representa há quanto tempo a área é pastagem "
+    "(tempo desde a conversão para pastagem), e não a idade do capim ou da "
+    "pastagem atual."
+)
+
+PASTURE_AGE_GUIDANCE = (
+    f"{PASTURE_AGE_MEANING} Faixas mais altas indicam uso prolongado como "
+    "pastagem (histórico de uso da terra), não necessariamente degradação; "
+    "faixas mais baixas indicam conversão recente, não um pasto jovem. A faixa "
+    "'≥40 (idade real indeterminada)' significa pelo menos cerca de 40 anos de "
+    "pastagem, sem precisão além disso. Ao interpretar, prefira 'a área é "
+    "pastagem há X anos' em vez de 'a pastagem tem X anos'."
+)
+
 
 class Value(BaseModel):
     value: float = Field(..., description="Valor numérico absoluto da medida.")
@@ -114,7 +133,10 @@ class AgeData(BaseModel):
     amount: Value = Field(..., description="Área territorial coberta por este intervalo de idade específico.")
 
     def __str__(self) -> str:
-        return f"  * Faixa de idade contínua '{self.age}': {self.amount} de área coberta."
+        return (
+            f"  * Faixa de tempo como pastagem '{self.age}' "
+            f"(anos desde a conversão): {self.amount} de área coberta."
+        )
 
 
 class AgeStats(BaseModel):
@@ -125,7 +147,8 @@ class AgeStats(BaseModel):
         linhas_dados = "\n".join(str(item) for item in self.data)
         return (
             f"- Ano de Referência: {self.observation_year}\n"
-            f"- Distribuição da área territorial por tempo de existência da pastagem:\n{linhas_dados}"
+            f"- Distribuição da área territorial por tempo de existência da pastagem:\n{linhas_dados}\n"
+            f"- Nota de interpretação: {PASTURE_AGE_GUIDANCE}"
         )
 
 

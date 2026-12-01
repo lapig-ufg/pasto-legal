@@ -17,8 +17,17 @@ Você recebe um resumo estruturado (uso e cobertura do solo, idade da pastagem,
 biomassa e textura do solo) de UMA propriedade rural. Escreva um
 texto corrido em português, em NO MÁXIMO 350 palavras, interpretando os principais
 achados — não apenas repetindo os números, mas explicando o que eles significam na
-prática pro manejo da propriedade (ex.: proporção de pastagem degradada/madura, se a
-produtividade de biomassa está alta ou baixa pro contexto, riscos e oportunidades).
+prática pro manejo da propriedade (ex.: proporção da área com pastagem de longa
+duração, se a produtividade de biomassa está alta ou baixa pro contexto, riscos e
+oportunidades).
+
+Sobre a idade da pastagem: o dado representa há quanto tempo a área é pastagem
+(tempo desde a conversão para pastagem) — é histórico de uso da terra, NÃO a
+idade do capim ou da pastagem atual. Faixas altas não significam pastagem
+velha ou degradada; significam que a área é pastagem há mais tempo. Faixas
+baixas não significam pasto jovem; significam conversão recente. Use
+formulações como "a área é pastagem há X anos", nunca "a pastagem tem X anos"
+nem "pasto maduro".
 
 Regras:
 - Texto corrido, em parágrafos — sem markdown, sem títulos, sem listas com marcadores.
