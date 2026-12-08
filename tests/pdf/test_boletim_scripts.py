@@ -474,7 +474,9 @@ def test_build_boletim_story_renders_annual_biomass_area_and_density():
     assert "Mapa de biomassa anual (2025)" in text
 
 
-def test_boletim_warning_explains_biomass_is_annual():
+def test_boletim_biomass_note_lives_inside_biomass_section():
+    """A ressalva de periodicidade fica na seção de biomassa — não abre o
+    boletim como um aviso genérico — e sem jargão de fonte (GPW/T2G/LULC)."""
     rural_property = _build_sample_property()
     stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
 
@@ -485,8 +487,10 @@ def test_boletim_warning_explains_biomass_is_annual():
     text = "".join(page.extract_text() for page in reader.pages)
 
     assert "total anual" in text
-    assert "Global Pasture Watch" in text
+    assert "Global Pasture Watch" not in text
     assert "biomassa mensal" not in text.lower()
+    # A nota aparece depois do título da seção de biomassa, não antes dele.
+    assert text.index("total anual") > text.index("Análise de Biomassa")
 
 
 def test_boletim_diagnostic_agent_uses_only_annual_biomass():

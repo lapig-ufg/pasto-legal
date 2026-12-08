@@ -213,7 +213,16 @@ def _build_biomass_blocks(pasture_stats: Optional[PastureStats]) -> List[Flowabl
     if biomass.density_t_ha is not None:
         rows.append(("Produtividade média", f"{biomass.density_t_ha:.2f} {biomass.density_label}"))
 
-    return [pdf.key_value_table(rows)]
+    return [
+        # A ressalva de periodicidade vive dentro da seção de biomassa, e não
+        # como um aviso genérico na abertura do boletim.
+        pdf.placeholder_note(
+            "A biomassa do boletim é o total anual do último ano completo "
+            f"disponível, referente a {biomass.observation_year}. O ano corrente "
+            "ainda não tem série anual completa."
+        ),
+        pdf.key_value_table(rows),
+    ]
 
 
 def _build_soil_blocks(
@@ -356,27 +365,8 @@ def build_boletim_story(
     if municipio_uf:
         subtitle = f"{municipio_uf} · {subtitle}"
 
-    annual_biomass = latest_pasture_stats.biomass_stats if latest_pasture_stats else None
-    if annual_biomass is not None:
-        biomass_note = (
-            "A biomassa do boletim é o total anual do Global Pasture Watch (GPW), "
-            f"referente ao ano de {annual_biomass.observation_year}. O ano corrente ainda "
-            "não tem série anual completa."
-        )
-    else:
-        biomass_note = (
-            "A biomassa do boletim é o total anual do Global Pasture Watch (GPW) do último "
-            "ano completo disponível; o ano corrente ainda não tem série anual completa."
-        )
-
     story: List[Flowable] = [
         pdf.masthead(farm_name, subtitle),
-        pdf.spacer(4),
-        pdf.warning_box(
-            f"{biomass_note} A idade e o uso do solo (LULC) refletem o ano mais recente "
-            "disponível no MapBiomas, podendo estar até um ano defasados."
-        ),
-        pdf.spacer(4),
     ]
 
     # Diagnóstico do Pasto Legal — a visão geral da propriedade NÃO vive aqui:
