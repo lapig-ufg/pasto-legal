@@ -91,6 +91,12 @@ def _format_coord(lat: float, lon: float) -> str:
     return f"{lat:.5f} / {lon:.5f}".replace(".", ",")
 
 
+def _fmt_number(value: float, decimals: int = 2) -> str:
+    """Número no padrão brasileiro: ponto como milhar e vírgula como decimal."""
+    formatted = f"{value:,.{decimals}f}"
+    return formatted.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def _rows_with_percentage(pairs: List[Tuple[str, Value]], total_area: Optional[float] = None) -> List[List[str]]:
     """Linhas [rótulo, área, percentual] — percentual relativo à soma das próprias linhas da tabela.
 
@@ -154,15 +160,14 @@ def generate_boletim_diagnostic(pasture_stats: Optional[PastureStats], soil_stat
         return None
 
 
-def _pasture_area_from_lulc(pasture_stats: Optional[PastureStats]) -> Optional[float]:
-    """Área de pastagem do LULC (MapBiomas) — fallback quando a classificação on-the-fly não está disponível."""
-    if pasture_stats and pasture_stats.lulc_stats:
-        pasture_entry = next(
-            (item for item in pasture_stats.lulc_stats.data if item.lulc_class == "Pastagem"),
-            None,
-        )
-        if pasture_entry:
-            return pasture_entry.amount.value
+def _resolve_pasture_area(
+    pasture_stats: Optional[PastureStats], pasture_area_ha: Optional[float] = None
+) -> Optional[float]:
+    """Área de pastagem efetivamente considerada (Sentinel/classificação), nunca o LULC."""
+    if pasture_area_ha is not None:
+        return pasture_area_ha
+    if pasture_stats and pasture_stats.biomass_stats:
+        return pasture_stats.biomass_stats.pasture_area_ha
     return None
 
 
@@ -170,35 +175,19 @@ def _build_age_blocks(
     pasture_stats: Optional[PastureStats],
     pasture_area_ha: Optional[float] = None,
 ) -> List[Flowable]:
-    blocks: List[Flowable] = [pdf.subsection_title("Idade da Pastagem")]
+    blocks: List[Flowable] = []
     if pasture_stats and pasture_stats.age_stats and pasture_stats.age_stats.data:
         blocks.append(pdf.placeholder_note(PASTURE_AGE_MEANING))
         blocks.append(pdf.placeholder_note(f"Ano de referência: {pasture_stats.age_stats.observation_year}."))
-        total_area = pasture_area_ha
-        if total_area is None:
-            total_area = _pasture_area_from_lulc(pasture_stats)
         blocks.append(pdf.data_table(
             ["Tempo como Pastagem (anos)", "Área", "Percentual"],
             _rows_with_percentage(
                 [(item.age, item.amount) for item in pasture_stats.age_stats.data],
-                total_area=total_area,
+                total_area=_resolve_pasture_area(pasture_stats, pasture_area_ha),
             ),
         ))
     else:
         blocks.append(pdf.placeholder_note("Dados de idade indisponíveis."))
-    return blocks
-
-
-def _build_lulc_blocks(pasture_stats: Optional[PastureStats]) -> List[Flowable]:
-    blocks: List[Flowable] = [pdf.subsection_title("Uso e Cobertura do Solo (LULC)")]
-    if pasture_stats and pasture_stats.lulc_stats and pasture_stats.lulc_stats.data:
-        blocks.append(pdf.placeholder_note(f"Ano de referência: {pasture_stats.lulc_stats.observation_year}."))
-        blocks.append(pdf.data_table(
-            ["Classe", "Área", "Percentual"],
-            _rows_with_percentage([(item.lulc_class, item.amount) for item in pasture_stats.lulc_stats.data]),
-        ))
-    else:
-        blocks.append(pdf.placeholder_note("Dados de LULC indisponíveis."))
     return blocks
 
 
@@ -354,11 +343,11 @@ def build_boletim_story(
     """
     Monta a lista de flowables do boletim: diagnóstico executivo (quando o
     texto LLM está disponível), localização da propriedade (seção 1, imagem
-    de satélite), pastagem (idade/LULC), biomassa, tipos de solo,
-    histórico de biomassa, topografia e panorama climático — cada seção
-    temática espacial mostra o mapa temático sozinho, em largura cheia (a
-    imagem de satélite "crua" já tem seção própria no início, não repete
-    lado a lado em cada seção).
+    de satélite), pastagem (áreas e mapa), biomassa, tipos de solo,
+    histórico de biomassa, topografia, idade da pastagem e panorama
+    climático — cada seção temática espacial mostra o mapa temático sozinho,
+    em largura cheia (a imagem de satélite "crua" já tem seção própria no
+    início, não repete lado a lado em cada seção).
     """
     emission_date = emission_date or date.today()
     farm_name = rural_property.name or rural_property.id or "Propriedade"
@@ -402,10 +391,14 @@ def build_boletim_story(
         "2. Dados de Pastagem",
         pdf.single_image(pasture_map_image_bytes, caption="Classificação de pastagem", image_height_mm=90),
     ))
-    story.append(pdf.spacer(3))
-    story.extend(_build_age_blocks(latest_pasture_stats, pasture_area_ha))
-    story.extend(_build_lulc_blocks(latest_pasture_stats))
-
+    effective_pasture_area = _resolve_pasture_area(latest_pasture_stats, pasture_area_ha)
+    pasture_rows: List[Tuple[str, str]] = [
+        ("Área total da propriedade", f"{_fmt_number(rural_property.total_area)} ha"),
+    ]
+    if effective_pasture_area is not None:
+        pasture_rows.append(("Área de pastagem", f"{_fmt_number(effective_pasture_area)} ha"))
+    story.append(pdf.spacer(2))
+    story.append(pdf.key_value_table(pasture_rows))
     story.append(pdf.spacer(4))
 
     if biomass_map_image_bytes:
@@ -441,14 +434,23 @@ def build_boletim_story(
     story.extend(topo_blocks[1:])
 
     story.append(pdf.spacer(4))
+    age_blocks = _build_age_blocks(latest_pasture_stats, pasture_area_ha)
+    story.append(pdf.section_header("7. Idade da Pastagem", age_blocks[0]))
+    story.extend(age_blocks[1:])
+
+    story.append(pdf.spacer(4))
     climate_blocks = _build_climate_blocks(rain_onset, dry_onset, temperature_outlook, precipitation_outlook)
-    story.append(pdf.section_header("7. Panorama Climático", climate_blocks[0]))
+    story.append(pdf.section_header("8. Panorama Climático", climate_blocks[0]))
     story.extend(climate_blocks[1:])
 
     return story
 
 
-def build_boletim_chat_summary(rural_property: Feature, pasture_stats: PastureStats) -> str:
+def build_boletim_chat_summary(
+    rural_property: Feature,
+    pasture_stats: PastureStats,
+    pasture_area_ha: Optional[float] = None,
+) -> str:
     """Monta a mensagem de chat que acompanha o PDF, pronta em Python (sem depender da LLM
     compor um resumo criativo) — reduz o boletim a uma única chamada de tool cujo resultado
     a LLM só precisa repassar ao usuário.
@@ -456,17 +458,18 @@ def build_boletim_chat_summary(rural_property: Feature, pasture_stats: PastureSt
     farm_name = rural_property.name or rural_property.id or "Propriedade"
 
     reference_year = None
-    pasture_area_ha = None
-    if pasture_stats.lulc_stats:
-        reference_year = pasture_stats.lulc_stats.observation_year
-        pasture_entry = next((item for item in pasture_stats.lulc_stats.data if item.lulc_class == "Pastagem"), None)
-        if pasture_entry:
-            pasture_area_ha = pasture_entry.amount.value
+    effective_pasture_area = _resolve_pasture_area(pasture_stats, pasture_area_ha)
+    if pasture_stats.biomass_stats:
+        reference_year = pasture_stats.biomass_stats.observation_year
     elif pasture_stats.age_stats:
         reference_year = pasture_stats.age_stats.observation_year
 
     year_text = f" (ano de referência *{reference_year}*)" if reference_year else ""
-    area_text = f"*{pasture_area_ha:g} ha* de pastagem" if pasture_area_ha is not None else "área de pastagem mapeada"
+    area_text = (
+        f"*{effective_pasture_area:g} ha* de pastagem"
+        if effective_pasture_area is not None
+        else "área de pastagem mapeada"
+    )
 
     biomass_text = ""
     if pasture_stats.biomass_stats:

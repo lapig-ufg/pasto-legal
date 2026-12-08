@@ -110,14 +110,34 @@ def test_build_boletim_story_renders_valid_pdf_with_expected_content():
     assert "1. Localização da Propriedade" in text
     assert "Imagem de satélite com o limite do CAR" in text
     assert "2. Dados de Pastagem" in text
+    assert "Área total da propriedade" in text
+    assert "23,47 ha" in text
     assert "Análise de Biomassa" in text
     assert "Idade da Pastagem" in text
-    assert "Uso e Cobertura do Solo" in text
     assert "Tipos de Solo" in text
+    # O mapa de uso e cobertura (LULC) do MapBiomas sai das análises do boletim.
+    assert "Uso e Cobertura do Solo" not in text
     # O boletim não abre mais com uma caixa de aviso genérica: as ressalvas
     # vivem dentro das seções específicas a que se referem.
     assert "AVISO" not in text
     assert "Global Pasture Watch" not in text
+
+
+def test_build_boletim_story_shows_total_and_pasture_areas():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+
+    story = _build_full_story(rural_property, stats, pasture_area_ha=210.0)
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    assert "Área total da propriedade" in text
+    assert "23,47 ha" in text
+    assert "Área de pastagem" in text
+    assert "210,00 ha" in text
+    assert "Uso e Cobertura do Solo" not in text
 
 
 def test_build_boletim_story_falls_back_gracefully_without_optional_maps():
@@ -261,8 +281,12 @@ def test_build_boletim_story_includes_new_sections_with_placeholders_when_absent
     assert "Histórico de biomassa indisponível" in text
     assert "6. Dados Topográficos" in text
     assert "Dados topográficos indisponíveis" in text
-    assert "7. Panorama Climático" in text
+    assert "7. Idade da Pastagem" in text
+    assert "8. Panorama Climático" in text
     assert "Panorama climático indisponível" in text
+    # A idade da pastagem é o último item temático, imediatamente antes do clima.
+    assert text.index("7. Idade da Pastagem") > text.index("6. Dados Topográficos")
+    assert text.index("7. Idade da Pastagem") < text.index("8. Panorama Climático")
 
 
 def test_build_boletim_story_renders_biomass_history_section():

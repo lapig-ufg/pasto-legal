@@ -1028,15 +1028,10 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
             "idade da pastagem",
             lambda: analyze_pasture_age(roi=roi, car_code=feature_key),
         )
-        lulc_stats = _safe_fetch_image(
-            "uso e cobertura do solo",
-            lambda: get_land_use_land_cover(roi, today.year, today.month),
-        )
 
         pasture_stats = PastureStats(
             biomass_stats=biomass_stats,
             age_stats=age_analysis.stats if age_analysis else None,
-            lulc_stats=lulc_stats,
         )
         car_code = selected_property.get_metadata("car_code") or selected_property.id or ""
         stats = PropertyStats(car_code=car_code, list_pasture_stats=[pasture_stats])
@@ -1109,7 +1104,9 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
 
         log_debug(f"generate_property_boletim: boletim gerado ({selected_property.id})")
         return ToolResult(
-            content=build_boletim_chat_summary(selected_property, pasture_stats),
+            content=build_boletim_chat_summary(
+                selected_property, pasture_stats, pasture_area_ha=pasture_result.area_pasto_ha
+            ),
             files=[File(
                 content=pdf_bytes,
                 format="pdf",
