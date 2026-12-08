@@ -86,6 +86,11 @@ def _municipio_uf(rural_property: Feature) -> str:
     return municipio or ""
 
 
+def _format_coord(lat: float, lon: float) -> str:
+    """Coordenada de referência no padrão brasileiro: 'lat / lon' com vírgula decimal."""
+    return f"{lat:.5f} / {lon:.5f}".replace(".", ",")
+
+
 def _rows_with_percentage(pairs: List[Tuple[str, Value]], total_area: Optional[float] = None) -> List[List[str]]:
     """Linhas [rótulo, área, percentual] — percentual relativo à soma das próprias linhas da tabela.
 
@@ -384,6 +389,13 @@ def build_boletim_story(
             "1. Localização da Propriedade",
             pdf.single_image(location_image_bytes, caption="Imagem de satélite com o limite do CAR", image_height_mm=90),
         ))
+        location_rows: List[Tuple[str, str]] = []
+        if municipio_uf:
+            location_rows.append(("Município/UF", municipio_uf))
+        latitude, longitude = rural_property.get_centroid()
+        location_rows.append(("Coordenadas de referência", _format_coord(latitude, longitude)))
+        story.append(pdf.spacer(2))
+        story.append(pdf.key_value_table(location_rows))
         story.append(pdf.spacer(4))
 
     story.append(pdf.section_header(

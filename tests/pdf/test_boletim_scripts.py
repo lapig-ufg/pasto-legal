@@ -203,6 +203,28 @@ def test_build_boletim_story_omits_municipio_uf_when_region_is_missing():
     assert "/GO" not in text
 
 
+def test_build_boletim_story_shows_municipality_and_reference_coordinates():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+
+    story = _build_full_story(rural_property, stats)
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    assert "Município/UF" in text
+    assert "Corrego do Ouro/GO" in text
+    assert "Coordenadas de referência" in text
+
+    latitude, longitude = rural_property.get_centroid()
+    assert f"{latitude:.5f}".replace(".", ",") in text
+    assert f"{longitude:.5f}".replace(".", ",") in text
+
+    # A tabela complementa a imagem, então vem depois do título da seção 1.
+    assert text.index("Coordenadas de referência") > text.index("1. Localização da Propriedade")
+
+
 def test_build_boletim_story_renders_soil_table_with_percentage():
     rural_property = _build_sample_property()
     stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
