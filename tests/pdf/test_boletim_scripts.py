@@ -392,12 +392,39 @@ def test_build_boletim_story_renders_climate_section():
 
     reader = PdfReader(BytesIO(pdf_bytes))
     text = "".join(page.extract_text() for page in reader.pages)
+    normalized = " ".join(text.split())
 
-    assert "15/10/2026" in text
-    assert "A estação seca já está em curso." in text
-    assert "19.8" in text and "31.2" in text
-    assert "45.3 mm" in text
-    assert "120.7 mm" in text
+    assert "Início previsto da próxima estação chuvosa" in normalized
+    assert "1ª quinzena de outubro/2026" in normalized
+    # Só a próxima estação aparece; a estação em curso não vira linha.
+    assert "A estação seca já está em curso." not in normalized
+    assert "Início previsto da próxima estação seca" not in normalized
+    assert "19.8" in normalized and "31.2" in normalized
+    assert "45.3 mm" in normalized
+    assert "120.7 mm" in normalized
+    assert "modelos que trabalham com probabilidades" in normalized
+
+
+def test_build_boletim_story_shows_only_the_nearest_next_season():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+
+    story = _build_full_story(
+        rural_property, stats,
+        rain_onset="2027-01-10",
+        dry_onset="2026-11-05",
+    )
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+    normalized = " ".join(text.split())
+
+    # A seca (05/11/2026) vem antes da chuva (10/01/2027).
+    assert "Início previsto da próxima estação seca" in normalized
+    assert "1ª quinzena de novembro/2026" in normalized
+    assert "Início previsto da próxima estação chuvosa" not in normalized
+    assert "1ª quinzena de janeiro/2027" not in normalized
 
 
 def test_build_boletim_story_shows_missing_forecast_instead_of_fake_zero():
@@ -528,8 +555,9 @@ def test_rows_with_percentage_handles_zero_total():
     assert rows[0] == ["A", "0,00 ha", "0%"]
 
 
-def test_format_season_onset_formats_iso_date():
-    assert _format_season_onset("2026-10-15") == "15/10/2026"
+def test_format_season_onset_formats_iso_date_as_fortnight():
+    assert _format_season_onset("2026-10-15") == "1ª quinzena de outubro/2026"
+    assert _format_season_onset("2026-10-20") == "2ª quinzena de outubro/2026"
 
 
 def test_format_season_onset_translates_known_messages():

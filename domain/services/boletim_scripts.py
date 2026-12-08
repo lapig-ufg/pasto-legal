@@ -37,16 +37,95 @@ _SEASON_ONSET_TRANSLATIONS = {
 }
 
 
+_RAINY_STARTED_MESSAGE = "The rainy season has already begun for this location."
+_DRY_UNDERWAY_MESSAGE = "The dry season is currently underway."
+
+_MONTH_NAMES_PT = {
+    1: "janeiro",
+    2: "fevereiro",
+    3: "março",
+    4: "abril",
+    5: "maio",
+    6: "junho",
+    7: "julho",
+    8: "agosto",
+    9: "setembro",
+    10: "outubro",
+    11: "novembro",
+    12: "dezembro",
+}
+
+CLIMATE_EXPLANATION = (
+    "As informações meteorológicas são previsões baseadas em dados históricos para "
+    "a região e em modelos que trabalham com probabilidades. No caso da informação "
+    "sobre chegada da estação chuvosa ou seca, quanto mais distante a virada da "
+    "estação, mais incerta é a previsão. Ela deve ser acompanhada regularmente para "
+    "ser atualizada. Os dados de chuva também podem variar. Dados para as próximas "
+    "semanas são mais precisos que dados para semanas ou meses mais distantes."
+)
+
+
 def _format_season_onset(value: Optional[str]) -> Optional[str]:
-    """Traduz as mensagens fixas de `season_forecast.py` (em inglês) e formata datas ISO em dd/mm/aaaa."""
+    """Traduz mensagens fixas de `season_forecast.py` e formata datas ISO em quinzena."""
     if not value:
         return None
     if value in _SEASON_ONSET_TRANSLATIONS:
         return _SEASON_ONSET_TRANSLATIONS[value]
     try:
-        return datetime.date.fromisoformat(value).strftime("%d/%m/%Y")
+        onset = date.fromisoformat(value)
     except ValueError:
         return value
+
+    fortnight = "1ª" if onset.day <= 15 else "2ª"
+    return f"{fortnight} quinzena de {_MONTH_NAMES_PT[onset.month]}/{onset.year}"
+
+
+def _parse_iso_date(value: Optional[str]) -> Optional[date]:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _next_season_row(
+    rain_onset: Optional[str], dry_onset: Optional[str]
+) -> Optional[Tuple[str, str]]:
+    """Escolhe a única estação que é a *próxima* a começar (chuva ou seca).
+
+    `get_rain_onset`/`get_dry_season_onset` devolvem a próxima data de cada
+    estação, ou uma mensagem fixa quando aquela estação já está em curso. Se uma
+    está em curso, a outra é necessariamente a próxima; se ambas têm data,
+    escolhe a mais próxima.
+    """
+    rain_date = _parse_iso_date(rain_onset)
+    dry_date = _parse_iso_date(dry_onset)
+
+    if rain_onset == _RAINY_STARTED_MESSAGE and dry_date:
+        return ("Início previsto da próxima estação seca", _format_season_onset(dry_onset))
+    if dry_onset == _DRY_UNDERWAY_MESSAGE and rain_date:
+        return ("Início previsto da próxima estação chuvosa", _format_season_onset(rain_onset))
+
+    if rain_date and dry_date:
+        if rain_date <= dry_date:
+            return ("Início previsto da próxima estação chuvosa", _format_season_onset(rain_onset))
+        return ("Início previsto da próxima estação seca", _format_season_onset(dry_onset))
+    if rain_date:
+        return ("Início previsto da próxima estação chuvosa", _format_season_onset(rain_onset))
+    if dry_date:
+        return ("Início previsto da próxima estação seca", _format_season_onset(dry_onset))
+
+    # Nenhuma data futura: só faz sentido mostrar uma mensagem de indisponibilidade.
+    if rain_onset == _RAINY_STARTED_MESSAGE or dry_onset == _DRY_UNDERWAY_MESSAGE:
+        return None
+    rain_text = _format_season_onset(rain_onset)
+    if rain_text:
+        return ("Início previsto da próxima estação chuvosa", rain_text)
+    dry_text = _format_season_onset(dry_onset)
+    if dry_text:
+        return ("Início previsto da próxima estação seca", dry_text)
+    return None
 
 
 def build_placeholder_property_stats(car_code: str) -> PropertyStats:
@@ -516,13 +595,9 @@ def _build_climate_blocks(
 ) -> List[Flowable]:
     summary_rows: List[Tuple[str, str]] = []
 
-    rain_onset_text = _format_season_onset(rain_onset)
-    if rain_onset_text:
-        summary_rows.append(("Início previsto da estação chuvosa", rain_onset_text))
-
-    dry_onset_text = _format_season_onset(dry_onset)
-    if dry_onset_text:
-        summary_rows.append(("Início previsto da estação seca", dry_onset_text))
+    next_season = _next_season_row(rain_onset, dry_onset)
+    if next_season:
+        summary_rows.append(next_season)
 
     if temperature_outlook:
         summary_rows.append((
@@ -545,7 +620,10 @@ def _build_climate_blocks(
             ],
         ))
 
-    if not blocks:
+    if blocks:
+        blocks.append(pdf.spacer(2))
+        blocks.append(pdf.body_text(CLIMATE_EXPLANATION))
+    else:
         blocks.append(pdf.placeholder_note("Panorama climático indisponível no momento."))
 
     return blocks
