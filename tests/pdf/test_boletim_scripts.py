@@ -111,6 +111,10 @@ def test_build_boletim_story_renders_valid_pdf_with_expected_content():
     assert "Idade da Pastagem" in text
     assert "Uso e Cobertura do Solo" in text
     assert "Tipos de Solo" in text
+    # O boletim não abre mais com uma caixa de aviso genérica: as ressalvas
+    # vivem dentro das seções específicas a que se referem.
+    assert "AVISO" not in text
+    assert "Global Pasture Watch" not in text
 
 
 def test_build_boletim_story_falls_back_gracefully_without_optional_maps():

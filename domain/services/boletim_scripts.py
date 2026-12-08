@@ -196,10 +196,16 @@ def _build_biomass_blocks(pasture_stats: Optional[PastureStats]) -> List[Flowabl
     biomass = pasture_stats.biomass_stats
     label = f"Estimativa de biomassa ({biomass.reference_period_label})"
 
-    return [pdf.key_value_table([
-        ("Ano de referência", str(biomass.observation_year)),
-        (label, f"{biomass.amount.value:.1f} {biomass.amount.unity}"),
-    ])]
+    return [
+        pdf.placeholder_note(
+            "A biomassa mensal usa o último mês completo disponível; quando não há "
+            "dado mensal, é usado o total anual."
+        ),
+        pdf.key_value_table([
+            ("Ano de referência", str(biomass.observation_year)),
+            (label, f"{biomass.amount.value:.1f} {biomass.amount.unity}"),
+        ]),
+    ]
 
 
 def _build_soil_blocks(
@@ -343,13 +349,6 @@ def build_boletim_story(
 
     story: List[Flowable] = [
         pdf.masthead(farm_name, subtitle),
-        pdf.spacer(4),
-        pdf.warning_box(
-            "A biomassa mensal usa o último mês completo disponível; quando não há dados mensais "
-            "(T2G), é usado o total anual do Global Pasture Watch (GPW). A idade e o uso do solo "
-            "(LULC) refletem o ano mais recente disponível no MapBiomas, podendo estar até um ano defasados."
-        ),
-        pdf.spacer(4),
     ]
 
     # Diagnóstico do Pasto Legal — a visão geral da propriedade NÃO vive aqui:
