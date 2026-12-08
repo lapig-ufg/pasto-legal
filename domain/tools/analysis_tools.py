@@ -987,6 +987,70 @@ def _safe_fetch_image(label: str, fetch_fn):
         return None
 
 
+def _fetch_monthly_biomass_series(
+    coords,
+    roi,
+    feature_key: str,
+    reference_year: int | None,
+    today: datetime.date,
+) -> list[dict]:
+    """Mapas e estatísticas mensais (T2G) do ano de referência, pulando meses sem dado.
+
+    Cada item devolvido tem ``year``, ``month``, ``image_bytes``, ``amount_t``,
+    ``pasture_area_ha`` e ``density_t_ha`` — o formato consumido pelo boletim.
+    """
+    if reference_year is None:
+        reference_year = today.year - 1
+
+    # O T2G cobre só parte do território. Um teste rápido evita 12 tentativas
+    # falhas (e lentas) numa propriedade sem dado mensal.
+    try:
+        probe = retrieve_t2g_biomass_image(
+            coords, today.month, today.year, feature_key=feature_key, max_fallbacks=2
+        )
+    except Exception as error:
+        log_warning(f"_fetch_monthly_biomass_series: T2G indisponível: {error}")
+        return []
+    if probe is None:
+        return []
+
+    entries: list[dict] = []
+    for month in range(1, 13):
+        try:
+            result = retrieve_t2g_biomass_image(
+                coords, month, reference_year, feature_key=feature_key, max_fallbacks=0
+            )
+            if result is None:
+                continue
+            image, target_year, target_month = result
+            stats = get_biomass(
+                roi,
+                month=target_month,
+                year=target_year,
+                feature_key=feature_key,
+                period="mensal",
+                max_fallbacks=0,
+            )
+        except Exception as error:
+            log_warning(
+                f"_fetch_monthly_biomass_series: sem biomassa mensal para "
+                f"{month:02d}/{reference_year}: {error}"
+            )
+            continue
+
+        if stats.pasture_area_ha is None or stats.density_t_ha is None:
+            continue
+        entries.append({
+            "year": target_year,
+            "month": target_month,
+            "image_bytes": _pil_to_png_bytes(image),
+            "amount_t": stats.amount.value,
+            "pasture_area_ha": stats.pasture_area_ha,
+            "density_t_ha": stats.density_t_ha,
+        })
+    return entries
+
+
 @tool(tool_hooks=[_require_registered_property])
 def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolResult:
     """
@@ -1055,6 +1119,15 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
         biomass_map_image = biomass_map_result[0] if biomass_map_result else None
         biomass_map_year = biomass_map_result[1] if biomass_map_result else None
 
+        # Mapas mensais (T2G) do mesmo ano de referência da biomassa anual.
+        monthly_reference_year = biomass_stats.observation_year if biomass_stats else (today.year - 1)
+        biomass_monthly = _safe_fetch_image(
+            "mapas mensais de biomassa",
+            lambda: _fetch_monthly_biomass_series(
+                coords, roi, feature_key, monthly_reference_year, today
+            ),
+        ) or []
+
         soil_map_image = _safe_fetch_image(
             "mapa de textura do solo",
             lambda: retrieve_feature_soil_texture_image(coords, feature_key=feature_key),
@@ -1085,6 +1158,7 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
             pasture_area_ha=pasture_result.area_pasto_ha,
             biomass_map_image_bytes=_pil_to_png_bytes(biomass_map_image) if biomass_map_image else None,
             biomass_map_year=biomass_map_year,
+            biomass_monthly=biomass_monthly,
             soil_map_image_bytes=_pil_to_png_bytes(soil_map_image) if soil_map_image else None,
             soil_stats=soil_stats,
             diagnostic_text=diagnostic_text,

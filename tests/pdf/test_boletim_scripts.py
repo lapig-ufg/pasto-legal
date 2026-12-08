@@ -152,6 +152,10 @@ def test_build_boletim_story_falls_back_gracefully_without_optional_maps():
 
     assert pdf_bytes.startswith(b"%PDF-")
 
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+    assert "Mapas mensais indisponíveis para esta propriedade." in text
+
 
 def test_build_boletim_story_falls_back_to_id_without_name():
     rural_property = _build_sample_property()
@@ -384,8 +388,8 @@ def test_rows_with_percentage_recalculates_amounts_from_total_area():
         ("B", Value(value=30.0, unity="ha")),
     ], total_area=200.0)
 
-    assert rows[0] == ["A", "50.0 ha", "25%"]
-    assert rows[1] == ["B", "150.0 ha", "75%"]
+    assert rows[0] == ["A", "50,00 ha", "25%"]
+    assert rows[1] == ["B", "150,00 ha", "75%"]
 
 
 def test_boletim_diagnostic_agent_requires_numerals_not_words():
@@ -425,9 +429,9 @@ def test_build_boletim_story_recalculates_age_amounts_from_pasture_area():
     assert "49%" in text
     assert "33%" in text
     assert "18%" in text
-    assert "102.86 ha" in text
-    assert "68.57 ha" in text
-    assert "38.57 ha" in text
+    assert "102,86 ha" in text
+    assert "68,57 ha" in text
+    assert "38,57 ha" in text
 
 
 def test_build_boletim_story_labels_monthly_biomass_with_reference_month():
@@ -446,8 +450,8 @@ def test_build_boletim_story_labels_monthly_biomass_with_reference_month():
     reader = PdfReader(BytesIO(pdf_bytes))
     text = "".join(page.extract_text() for page in reader.pages)
 
-    assert "Estimativa de biomassa (mês de" in text
-    assert "Setembro/2025" in text
+    assert "Biomassa Mensal (t)" in text
+    assert "09/2025" in text
 
 
 def test_build_boletim_story_labels_annual_biomass_with_reference_year():
@@ -466,7 +470,7 @@ def test_build_boletim_story_labels_annual_biomass_with_reference_year():
     reader = PdfReader(BytesIO(pdf_bytes))
     text = "".join(page.extract_text() for page in reader.pages)
 
-    assert "Estimativa de biomassa (ano de" in text
+    assert "Biomassa Anual (t)" in text
     assert str(year) in text
 
 
@@ -476,14 +480,14 @@ def test_rows_with_percentage_sums_to_total():
         ("B", Value(value=30.0, unity="ha")),
     ])
 
-    assert rows[0] == ["A", "10.0 ha", "25%"]
-    assert rows[1] == ["B", "30.0 ha", "75%"]
+    assert rows[0] == ["A", "10,00 ha", "25%"]
+    assert rows[1] == ["B", "30,00 ha", "75%"]
 
 
 def test_rows_with_percentage_handles_zero_total():
     rows = _rows_with_percentage([("A", Value(value=0.0, unity="ha"))])
 
-    assert rows[0] == ["A", "0.0 ha", "0%"]
+    assert rows[0] == ["A", "0,00 ha", "0%"]
 
 
 def test_format_season_onset_formats_iso_date():
@@ -518,14 +522,45 @@ def test_build_boletim_story_renders_annual_biomass_area_and_density():
     reader = PdfReader(BytesIO(pdf_bytes))
     text = "".join(page.extract_text() for page in reader.pages)
 
-    assert "Estimativa de biomassa (ano de" in text
+    assert "Biomassa Anual (t)" in text
     assert "2025" in text
-    assert "435.0 toneladas" in text
-    assert "Área de pastagem considerada" in text
-    assert "210.00 ha" in text
-    assert "Produtividade média" in text
-    assert "2.07 t/ha/ano" in text
+    assert "435,00" in text
+    assert "Área de pastagem (ha)" in text
+    assert "210,00" in text
+    assert "Produtividade (t/ha/ano)" in text
+    assert "2,07" in text
     assert "Mapa de biomassa anual (2025)" in text
+
+
+def test_build_boletim_story_renders_monthly_biomass_maps_and_table():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+    monthly = [
+        {
+            "year": 2025, "month": 10,
+            "image_bytes": _sample_image_bytes((10, 80, 10)),
+            "amount_t": 100.0, "pasture_area_ha": 210.0, "density_t_ha": 0.48,
+        },
+        {
+            "year": 2025, "month": 11,
+            "image_bytes": _sample_image_bytes((20, 90, 20)),
+            "amount_t": 200.0, "pasture_area_ha": 210.0, "density_t_ha": 0.95,
+        },
+    ]
+
+    story = _build_full_story(rural_property, stats, biomass_monthly=monthly)
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    assert "Biomassa Mensal" in text
+    assert "Biomassa Mensal (t)" in text
+    assert "10/2025" in text and "11/2025" in text
+    assert "100,00" in text and "200,00" in text
+    assert "0,48" in text and "0,95" in text
+    assert "Mapa de biomassa mensal (11/2025)" in text
+    assert "Meses anteriores" in text
 
 
 def test_boletim_biomass_note_lives_inside_biomass_section():
@@ -542,7 +577,7 @@ def test_boletim_biomass_note_lives_inside_biomass_section():
 
     assert "total anual" in text
     assert "Global Pasture Watch" not in text
-    assert "biomassa mensal" not in text.lower()
+    assert "matéria seca" in text
     # A nota aparece depois do título da seção de biomassa, não antes dele.
     assert text.index("total anual") > text.index("Análise de Biomassa")
 
@@ -616,10 +651,18 @@ def test_generate_property_boletim_uses_annual_biomass_and_map(monkeypatch):
     )
     monkeypatch.setattr(analysis_tools, "get_biomass", fake_get_biomass)
     monkeypatch.setattr(analysis_tools, "get_gpw_biomass_image_annual", fake_gpw)
+    monthly_entry = {
+        "year": 2025,
+        "month": 11,
+        "image_bytes": b"png",
+        "amount_t": 10.0,
+        "pasture_area_ha": 210.0,
+        "density_t_ha": 0.05,
+    }
     monkeypatch.setattr(
         analysis_tools,
-        "retrieve_t2g_biomass_image",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("boletim não usa biomassa mensal")),
+        "_fetch_monthly_biomass_series",
+        lambda *a, **k: [monthly_entry],
     )
     monkeypatch.setattr(
         analysis_tools,
@@ -663,4 +706,5 @@ def test_generate_property_boletim_uses_annual_biomass_and_map(monkeypatch):
     assert calls["map_year"] == 2025
     assert story_kwargs["biomass_map_year"] == 2025
     assert story_kwargs["biomass_map_image_bytes"] is not None
+    assert story_kwargs["biomass_monthly"] == [monthly_entry]
     assert diagnostics["pasture_stats"].biomass_stats.period == "anual"

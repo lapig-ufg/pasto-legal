@@ -262,6 +262,47 @@ def single_image(image_bytes: bytes, caption: str = "", image_height_mm: float =
     return table
 
 
+def image_grid(
+    images: List[bytes],
+    captions: Optional[List[str]] = None,
+    columns: int = 3,
+    image_height_mm: float = 45,
+) -> Table:
+    """Grade de imagens com legenda opcional (ex.: os mapas mensais de biomassa)."""
+    if columns < 1:
+        raise ValueError("columns deve ser >= 1.")
+
+    gap = 2 * mm
+    col_width = (_CONTENT_WIDTH - gap * (columns - 1)) / columns
+
+    rows: List[List] = []
+    for start in range(0, len(images), columns):
+        row: List = []
+        for index in range(start, min(start + columns, len(images))):
+            content: List[Flowable] = [
+                _fit_image(images[index], col_width, image_height_mm * mm),
+            ]
+            if captions and index < len(captions) and captions[index]:
+                content.append(Spacer(1, 1.5 * mm))
+                content.append(Paragraph(captions[index], _styles["Caption"]))
+            row.append(content)
+        # Completa a última linha para a tabela não "esticar" as células vazias.
+        row.extend([""] * (columns - len(row)))
+        rows.append(row)
+
+    table = Table(rows, colWidths=[col_width] * columns)
+    table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 1 * mm),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1 * mm),
+    ]))
+    return table
+
+
+
 def section_header(title: str, *content: Flowable) -> KeepTogether:
     """
     Título de seção + espaçamento + o(s) primeiro(s) flowable(s) que vêm logo

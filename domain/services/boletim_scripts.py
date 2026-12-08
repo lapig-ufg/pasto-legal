@@ -109,10 +109,10 @@ def _rows_with_percentage(pairs: List[Tuple[str, Value]], total_area: Optional[f
     for label, value in pairs:
         pct = (value.value / total) if total else 0.0
         if total_area is not None:
-            amount = Value(value=round(pct * total_area, 2), unity=value.unity)
-            area_text = str(amount)
+            area_value = round(pct * total_area, 2)
         else:
-            area_text = str(value)
+            area_value = value.value
+        area_text = f"{_fmt_number(area_value)} {value.unity}"
         rows.append([label, area_text, f"{pct * 100:.0f}%"])
     return rows
 
@@ -192,32 +192,139 @@ def _build_age_blocks(
     return blocks
 
 
+BIOMASS_EXPLANATION_PARAGRAPHS = [
+    (
+        "O dado de biomassa anual traz quanta biomassa (em termos de matéria seca) "
+        "foi produzida na fazenda em um ano. O satélite não sabe quanto capim o gado "
+        "comeu, nem onde. Portanto, a diferença entre o dado e a realidade observada, "
+        "ainda que você não tenha um dado preciso do estoque atual, aponta para o "
+        "consumo do rebanho ao longo do ano."
+    ),
+    (
+        "A informação de biomassa, seja ela mensal ou anual, não representa um estoque "
+        "atual, mas traz indicações muito úteis sobre as pastagens. Tanto o dado do mês "
+        "mais recente quanto a comparação mês a mês indicam adequação ou inadequação do "
+        "manejo. Se o pasto produziu dentro do esperado para o clima do mês, isso "
+        "significa que o manejo provavelmente está adequado, não importando se se trata "
+        "de um pasto vedado ou onde havia gado. Se a área estava vedada, é preciso cuidar "
+        "para que o capim não passe do ponto. Se o pasto recebeu animais e manteve a "
+        "produtividade esperada, o gado foi retirado no momento certo."
+    ),
+    (
+        "Por outro lado, se o capim produziu abaixo do esperado na presença de gado, há "
+        "diferentes possibilidades: o pasto pode ter sofrido sobrecarga, o que "
+        "prejudicou sua rebrota, ou estar sofrendo com alguma praga. Se o pasto estava "
+        "vedado e produziu abaixo do esperado, é provável que tenha passado do ponto."
+    ),
+    (
+        "As perguntas a que os dados de biomassa do Pasto Legal ajudam a responder, "
+        "portanto, são: meu capim produziu dentro do esperado para as condições "
+        "climáticas ao longo dos meses? Que áreas produziram dentro ou acima do esperado "
+        "e que áreas não produziram? Juntando isso com a carga animal a que cada área "
+        "esteve sujeita e durante quanto tempo, os dados ajudam a melhorar continuamente "
+        "o manejo e a perceber sinais de degradação antes que se tornem irreversíveis."
+    ),
+]
+
+
 def _build_biomass_blocks(pasture_stats: Optional[PastureStats]) -> List[Flowable]:
     if pasture_stats is None or pasture_stats.biomass_stats is None:
         return [pdf.placeholder_note("Dados de biomassa indisponíveis para esta propriedade.")]
 
     biomass = pasture_stats.biomass_stats
-    label = f"Estimativa de biomassa ({biomass.reference_period_label})"
+    is_annual = biomass.period == "anual"
+    period_label = "Biomassa Anual" if is_annual else "Biomassa Mensal"
+    reference_label = "Ano" if is_annual else "Mês"
+    if is_annual:
+        reference_value = str(biomass.observation_year)
+    else:
+        reference_value = f"{biomass.observation_month:02d}/{biomass.observation_year}"
 
-    rows: List[Tuple[str, str]] = [
-        ("Ano de referência", str(biomass.observation_year)),
-        (label, f"{biomass.amount.value:.1f} {biomass.amount.unity}"),
-    ]
-    if biomass.pasture_area_ha is not None:
-        rows.append(("Área de pastagem considerada", f"{biomass.pasture_area_ha:.2f} ha"))
-    if biomass.density_t_ha is not None:
-        rows.append(("Produtividade média", f"{biomass.density_t_ha:.2f} {biomass.density_label}"))
+    rows = [[
+        reference_value,
+        _fmt_number(biomass.amount.value),
+        _fmt_number(biomass.pasture_area_ha) if biomass.pasture_area_ha is not None else "—",
+        _fmt_number(biomass.density_t_ha) if biomass.density_t_ha is not None else "—",
+    ]]
 
-    return [
-        # A ressalva de periodicidade vive dentro da seção de biomassa, e não
-        # como um aviso genérico na abertura do boletim.
-        pdf.placeholder_note(
+    if is_annual:
+        note = (
             "A biomassa do boletim é o total anual do último ano completo "
             f"disponível, referente a {biomass.observation_year}. O ano corrente "
             "ainda não tem série anual completa."
+        )
+    else:
+        note = "A biomassa mensal usa o último mês completo disponível."
+
+    return [
+        pdf.placeholder_note(note),
+        pdf.data_table(
+            [reference_label, f"{period_label} (t)", "Área de pastagem (ha)", f"Produtividade ({biomass.density_label})"],
+            rows,
+            col_widths=[0.18, 0.27, 0.27, 0.28],
         ),
-        pdf.key_value_table(rows),
+        pdf.placeholder_note(
+            "Os valores são de matéria seca: representam o crescimento efetivo do "
+            "capim no período, não o estoque disponível hoje, e não descontam o "
+            "consumo animal."
+        ),
     ]
+
+
+def _build_monthly_biomass_blocks(monthly: Optional[List[dict]]) -> List[Flowable]:
+    entries = [entry for entry in (monthly or []) if entry.get("image_bytes")]
+    if not entries:
+        return [pdf.placeholder_note("Mapas mensais indisponíveis para esta propriedade.")]
+
+    entries.sort(key=lambda entry: (int(entry["year"]), int(entry["month"])))
+    latest = entries[-1]
+    rows = [
+        [
+            f"{int(entry['month']):02d}/{int(entry['year'])}",
+            _fmt_number(entry["amount_t"]),
+            _fmt_number(entry["pasture_area_ha"]),
+            _fmt_number(entry["density_t_ha"]),
+        ]
+        for entry in entries
+    ]
+
+    blocks: List[Flowable] = [
+        pdf.subsection_title("Biomassa Mensal"),
+        pdf.single_image(
+            latest["image_bytes"],
+            caption=f"Mapa de biomassa mensal ({int(latest['month']):02d}/{int(latest['year'])})",
+            image_height_mm=90,
+        ),
+        pdf.spacer(2),
+        pdf.data_table(
+            ["Mês", "Biomassa Mensal (t)", "Área de pastagem (ha)", "Produtividade (t/ha/mês)"],
+            rows,
+            col_widths=[0.16, 0.28, 0.28, 0.28],
+        ),
+    ]
+
+    previous = entries[:-1]
+    if previous:
+        blocks.append(pdf.spacer(2))
+        blocks.append(pdf.subsection_title("Meses anteriores"))
+        blocks.append(pdf.image_grid(
+            [entry["image_bytes"] for entry in previous],
+            captions=[f"{int(entry['month']):02d}/{int(entry['year'])}" for entry in previous],
+            columns=3,
+            image_height_mm=45,
+        ))
+
+    return blocks
+
+
+def _build_biomass_explanation_blocks() -> List[Flowable]:
+    blocks: List[Flowable] = []
+    for paragraph in BIOMASS_EXPLANATION_PARAGRAPHS:
+        blocks.append(pdf.body_text(paragraph))
+        blocks.append(pdf.spacer(2))
+    if blocks:
+        blocks.pop()
+    return blocks
 
 
 def _build_soil_blocks(
@@ -351,6 +458,7 @@ def build_boletim_story(
     pasture_area_ha: Optional[float] = None,
     biomass_map_image_bytes: Optional[bytes] = None,
     biomass_map_year: Optional[int] = None,
+    biomass_monthly: Optional[List[dict]] = None,
     soil_map_image_bytes: Optional[bytes] = None,
     soil_stats: Optional[SoilStats] = None,
     diagnostic_text: Optional[str] = None,
@@ -440,6 +548,9 @@ def build_boletim_story(
         story.append(pdf.spacer(3))
     story.extend(_build_biomass_blocks(latest_pasture_stats))
 
+    story.append(pdf.spacer(3))
+    story.extend(_build_monthly_biomass_blocks(biomass_monthly))
+
     # O histórico de biomassa é parte da análise de biomassa (mapas, tabelas e
     # gráfico no mesmo lugar), não uma seção numerada independente.
     history_blocks = _build_biomass_history_blocks(
@@ -447,6 +558,9 @@ def build_boletim_story(
     )
     story.append(pdf.spacer(3))
     story.extend(history_blocks)
+
+    story.append(pdf.spacer(3))
+    story.extend(_build_biomass_explanation_blocks())
 
     if soil_map_image_bytes or soil_stats:
         story.append(pdf.spacer(4))
