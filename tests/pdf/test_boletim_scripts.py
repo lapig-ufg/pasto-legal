@@ -277,16 +277,17 @@ def test_build_boletim_story_includes_new_sections_with_placeholders_when_absent
     reader = PdfReader(BytesIO(pdf_bytes))
     text = "".join(page.extract_text() for page in reader.pages)
 
-    assert "5. Histórico de Biomassa" in text
     assert "Histórico de biomassa indisponível" in text
-    assert "6. Dados Topográficos" in text
+    assert "5. Dados Topográficos" in text
     assert "Dados topográficos indisponíveis" in text
-    assert "7. Idade da Pastagem" in text
-    assert "8. Panorama Climático" in text
+    assert "6. Idade da Pastagem" in text
+    assert "7. Panorama Climático" in text
     assert "Panorama climático indisponível" in text
     # A idade da pastagem é o último item temático, imediatamente antes do clima.
-    assert text.index("7. Idade da Pastagem") > text.index("6. Dados Topográficos")
-    assert text.index("7. Idade da Pastagem") < text.index("8. Panorama Climático")
+    assert text.index("6. Idade da Pastagem") > text.index("5. Dados Topográficos")
+    assert text.index("6. Idade da Pastagem") < text.index("7. Panorama Climático")
+    # O histórico de biomassa agora vive dentro da análise de biomassa.
+    assert "Histórico de Biomassa" not in text
 
 
 def test_build_boletim_story_renders_biomass_history_section():
@@ -298,15 +299,22 @@ def test_build_boletim_story_renders_biomass_history_section():
         biomass_history_image_bytes=_sample_image_bytes((30, 90, 30)),
         biomass_history_start_year=2000,
         biomass_history_end_year=2024,
-        biomass_history_latest_avg_t_ha=3.456,
+        biomass_history_yearly_avg={2000: 3.0, 2010: 4.25, 2024: 3.456},
     )
     pdf_bytes = render_document(story)
 
     reader = PdfReader(BytesIO(pdf_bytes))
     text = "".join(page.extract_text() for page in reader.pages)
 
-    assert "2000-2024" in text
-    assert "3.46 t/ha/ano" in text
+    assert "Evolução da biomassa (ton/ha/ano de matéria seca)" in text
+    assert "Biomassa (t/ha/ano)" in text
+    assert "3,00" in text and "4,25" in text and "3,46" in text
+    assert "Média de todos os anos" in text
+    assert "Maior valor (2010)" in text
+    assert "Menor valor (2000)" in text
+    # O gráfico vive dentro da seção de biomassa, não em seção própria.
+    assert "Histórico de Biomassa" not in text
+    assert text.index("Evolução da biomassa") > text.index("3. Análise de Biomassa")
 
 
 def test_build_boletim_story_renders_topographic_section():

@@ -1067,9 +1067,7 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
         biomass_history_image_bytes = _pil_to_png_bytes(biomass_history["imagem"]) if biomass_history else None
         biomass_history_start_year = biomass_history["history_start_year"] if biomass_history else None
         biomass_history_end_year = biomass_history["history_end_year"] if biomass_history else None
-        biomass_history_latest_avg_t_ha = (
-            biomass_history["yearly_avg_t_ha"].get(biomass_history_end_year) if biomass_history else None
-        )
+        biomass_history_yearly_avg = biomass_history["yearly_avg_t_ha"] if biomass_history else None
 
         latitude, longitude = selected_property.get_centroid()
         rain_onset = _safe_fetch_image("início da estação chuvosa", lambda: get_rain_onset(latitude, longitude, today))
@@ -1093,7 +1091,7 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
             biomass_history_image_bytes=biomass_history_image_bytes,
             biomass_history_start_year=biomass_history_start_year,
             biomass_history_end_year=biomass_history_end_year,
-            biomass_history_latest_avg_t_ha=biomass_history_latest_avg_t_ha,
+            biomass_history_yearly_avg=biomass_history_yearly_avg,
             topographic_stats=topographic_stats,
             rain_onset=rain_onset,
             dry_onset=dry_onset,

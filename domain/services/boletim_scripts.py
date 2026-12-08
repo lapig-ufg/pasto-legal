@@ -1,6 +1,7 @@
 import datetime
+import math
 from datetime import date
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from semente.logging import log_warning
 from reportlab.platypus import Flowable
@@ -244,7 +245,7 @@ def _build_biomass_history_blocks(
     image_bytes: Optional[bytes],
     history_start_year: Optional[int],
     history_end_year: Optional[int],
-    latest_avg_t_ha: Optional[float],
+    yearly_avg_t_ha: Optional[Dict[int, float]] = None,
 ) -> List[Flowable]:
     if not image_bytes:
         return [pdf.placeholder_note("Histórico de biomassa indisponível para esta propriedade.")]
@@ -252,15 +253,39 @@ def _build_biomass_history_blocks(
     blocks: List[Flowable] = [
         pdf.single_image(
             image_bytes,
-            caption=f"Evolução da biomassa seca média da propriedade ({history_start_year}-{history_end_year})",
+            caption="Evolução da biomassa (ton/ha/ano de matéria seca)",
         ),
     ]
 
-    if latest_avg_t_ha is not None:
+    # Anos sem pastagem mapeada chegam como NaN — ficam fora da tabela e das
+    # estatísticas-resumo em vez de aparecerem como "nan".
+    valid = {
+        int(year): float(value)
+        for year, value in (yearly_avg_t_ha or {}).items()
+        if value is not None and math.isfinite(value)
+    }
+    if valid:
+        years = sorted(valid)
+        blocks.append(pdf.spacer(2))
+        blocks.append(pdf.data_table(
+            ["Ano", "Biomassa (t/ha/ano)"],
+            [[str(year), _fmt_number(valid[year])] for year in years],
+            col_widths=[0.35, 0.65],
+        ))
+
+        max_year = max(years, key=lambda year: valid[year])
+        min_year = min(years, key=lambda year: valid[year])
+        overall_avg = sum(valid.values()) / len(valid)
         blocks.append(pdf.spacer(2))
         blocks.append(pdf.key_value_table([
-            (f"Média em {history_end_year} (último ano disponível)", f"{latest_avg_t_ha:.2f} t/ha/ano"),
+            ("Média de todos os anos", f"{_fmt_number(overall_avg)} t/ha/ano"),
+            (f"Maior valor ({max_year})", f"{_fmt_number(valid[max_year])} t/ha/ano"),
+            (f"Menor valor ({min_year})", f"{_fmt_number(valid[min_year])} t/ha/ano"),
         ]))
+    elif history_start_year is not None and history_end_year is not None:
+        blocks.append(pdf.placeholder_note(
+            f"Série histórica disponível de {history_start_year} a {history_end_year}."
+        ))
 
     return blocks
 
@@ -332,7 +357,7 @@ def build_boletim_story(
     biomass_history_image_bytes: Optional[bytes] = None,
     biomass_history_start_year: Optional[int] = None,
     biomass_history_end_year: Optional[int] = None,
-    biomass_history_latest_avg_t_ha: Optional[float] = None,
+    biomass_history_yearly_avg: Optional[Dict[int, float]] = None,
     topographic_stats: Optional[TopographicStats] = None,
     rain_onset: Optional[str] = None,
     dry_onset: Optional[str] = None,
@@ -343,11 +368,11 @@ def build_boletim_story(
     """
     Monta a lista de flowables do boletim: diagnóstico executivo (quando o
     texto LLM está disponível), localização da propriedade (seção 1, imagem
-    de satélite), pastagem (áreas e mapa), biomassa, tipos de solo,
-    histórico de biomassa, topografia, idade da pastagem e panorama
-    climático — cada seção temática espacial mostra o mapa temático sozinho,
-    em largura cheia (a imagem de satélite "crua" já tem seção própria no
-    início, não repete lado a lado em cada seção).
+    de satélite), pastagem (áreas e mapa), biomassa (com o histórico),
+    tipos de solo, topografia, idade da pastagem e panorama climático — cada
+    seção temática espacial mostra o mapa temático sozinho, em largura cheia
+    (a imagem de satélite "crua" já tem seção própria no início, não repete
+    lado a lado em cada seção).
     """
     emission_date = emission_date or date.today()
     farm_name = rural_property.name or rural_property.id or "Propriedade"
@@ -415,6 +440,14 @@ def build_boletim_story(
         story.append(pdf.spacer(3))
     story.extend(_build_biomass_blocks(latest_pasture_stats))
 
+    # O histórico de biomassa é parte da análise de biomassa (mapas, tabelas e
+    # gráfico no mesmo lugar), não uma seção numerada independente.
+    history_blocks = _build_biomass_history_blocks(
+        biomass_history_image_bytes, biomass_history_start_year, biomass_history_end_year, biomass_history_yearly_avg,
+    )
+    story.append(pdf.spacer(3))
+    story.extend(history_blocks)
+
     if soil_map_image_bytes or soil_stats:
         story.append(pdf.spacer(4))
         soil_blocks = _build_soil_blocks(soil_stats, soil_map_image_bytes)
@@ -422,25 +455,18 @@ def build_boletim_story(
         story.extend(soil_blocks[1:])
 
     story.append(pdf.spacer(4))
-    history_blocks = _build_biomass_history_blocks(
-        biomass_history_image_bytes, biomass_history_start_year, biomass_history_end_year, biomass_history_latest_avg_t_ha,
-    )
-    story.append(pdf.section_header("5. Histórico de Biomassa", history_blocks[0]))
-    story.extend(history_blocks[1:])
-
-    story.append(pdf.spacer(4))
     topo_blocks = _build_topographic_blocks(topographic_stats)
-    story.append(pdf.section_header("6. Dados Topográficos", topo_blocks[0]))
+    story.append(pdf.section_header("5. Dados Topográficos", topo_blocks[0]))
     story.extend(topo_blocks[1:])
 
     story.append(pdf.spacer(4))
     age_blocks = _build_age_blocks(latest_pasture_stats, pasture_area_ha)
-    story.append(pdf.section_header("7. Idade da Pastagem", age_blocks[0]))
+    story.append(pdf.section_header("6. Idade da Pastagem", age_blocks[0]))
     story.extend(age_blocks[1:])
 
     story.append(pdf.spacer(4))
     climate_blocks = _build_climate_blocks(rain_onset, dry_onset, temperature_outlook, precipitation_outlook)
-    story.append(pdf.section_header("8. Panorama Climático", climate_blocks[0]))
+    story.append(pdf.section_header("7. Panorama Climático", climate_blocks[0]))
     story.extend(climate_blocks[1:])
 
     return story

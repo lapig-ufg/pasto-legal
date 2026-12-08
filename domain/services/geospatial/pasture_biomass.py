@@ -150,7 +150,7 @@ def _yearly_averages(dataset: xr.Dataset) -> Dict[int, float]:
     }
 
 
-def _render_history_chart(car_code: str, yearly_avg: Dict[int, float]) -> "PIL.Image.Image":
+def _render_history_chart(yearly_avg: Dict[int, float]) -> "PIL.Image.Image":
     """Gráfico de barras da série histórica de biomassa média da propriedade."""
     years = sorted(yearly_avg)
     values = [yearly_avg[year] for year in years]
@@ -161,11 +161,10 @@ def _render_history_chart(car_code: str, yearly_avg: Dict[int, float]) -> "PIL.I
 
     fig, ax = plt.subplots(figsize=(8, 4), dpi=160)
     ax.bar(positions, values, width=0.85, align="edge", color="#2e7d32")
-    ax.set_title(f"Biomassa seca de pastagem — {car_code}")
     ax.set_xlabel("Ano")
     # "t/ha" sozinho não diz que é produtividade ANUAL (fluxo) — pode ser lido como
     # biomassa em pé (estoque), que é outra grandeza.
-    ax.set_ylabel("t/ha/ano (média da propriedade)")
+    ax.set_ylabel("ton/ha/ano de matéria seca")
     # Em gráfico de barras o eixo de valor precisa começar em zero: barra cortada
     # distorce a proporção entre os anos.
     ax.set_ylim(bottom=0)
@@ -244,7 +243,7 @@ def estimate_pasture_biomass_history(roi: ee.Geometry, car_code: str) -> Dict:
         ).load()
 
         yearly_avg = _yearly_averages(dataset)
-        image = _render_history_chart(car_code, yearly_avg)
+        image = _render_history_chart(yearly_avg)
         save_cache(car_code, cache_key, dataset, image, kind="biomass")
 
         log_info(
