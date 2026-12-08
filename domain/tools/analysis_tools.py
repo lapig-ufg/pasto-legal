@@ -42,7 +42,12 @@ from domain.services.geospatial.pasture_biomass import estimate_pasture_biomass_
 from domain.services.geospatial.pasture_age import analyze_pasture_age
 from domain.services.geospatial.season_forecast import get_rain_onset, get_dry_season_onset
 from domain.services.geospatial.climate_outlook import estimate_monthly_precipitation_outlook, estimate_temperature_outlook
-from domain.services.boletim_scripts import build_boletim_chat_summary, build_boletim_story, generate_boletim_diagnostic
+from domain.services.boletim_scripts import (
+    _build_diagnostic_summary,
+    build_boletim_chat_summary,
+    build_boletim_story,
+    generate_boletim_diagnostic,
+)
 from domain.services.pdf_scripts import render_document
 from domain.schemas.property_stats import (
     PASTURE_AGE_GUIDANCE,
@@ -1148,7 +1153,14 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
         temperature_outlook = _safe_fetch_image("previsão de temperatura", lambda: estimate_temperature_outlook(latitude, longitude))
         precipitation_outlook = _safe_fetch_image("previsão de precipitação", lambda: estimate_monthly_precipitation_outlook(latitude, longitude))
 
-        diagnostic_text = generate_boletim_diagnostic(pasture_stats, soil_stats)
+        diagnostic_summary = _build_diagnostic_summary(
+            selected_property,
+            pasture_stats,
+            pasture_area_ha=pasture_result.area_pasto_ha,
+            biomass_monthly=biomass_monthly,
+            biomass_history_yearly_avg=biomass_history_yearly_avg,
+        )
+        diagnostic_text = generate_boletim_diagnostic(diagnostic_summary)
 
         story = build_boletim_story(
             selected_property,

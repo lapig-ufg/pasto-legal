@@ -117,30 +117,90 @@ def _rows_with_percentage(pairs: List[Tuple[str, Value]], total_area: Optional[f
     return rows
 
 
-def generate_boletim_diagnostic(pasture_stats: Optional[PastureStats], soil_stats: Optional[SoilStats]) -> Optional[str]:
+def _build_diagnostic_summary(
+    rural_property: Feature,
+    pasture_stats: Optional[PastureStats],
+    pasture_area_ha: Optional[float] = None,
+    biomass_monthly: Optional[List[dict]] = None,
+    biomass_history_yearly_avg: Optional[Dict[int, float]] = None,
+) -> str:
+    """Resumo enxuto para o diagnóstico: área, biomassa anual (matéria seca),
+    variação mensal e evolução interanual. Sem LULC, sem idade, sem solo."""
+    farm_name = rural_property.name or rural_property.id or "Propriedade"
+    lines = [
+        f"Propriedade: {farm_name}",
+        f"Área total: {_fmt_number(rural_property.total_area)} ha",
+    ]
+
+    pasture_area = _resolve_pasture_area(pasture_stats, pasture_area_ha)
+    if pasture_area is not None:
+        lines.append(f"Área de pastagem: {_fmt_number(pasture_area)} ha")
+
+    biomass = pasture_stats.biomass_stats if pasture_stats else None
+    # Guarda dura: o diagnóstico só interpreta biomassa ANUAL. Um total mensal
+    # é só uma fração do ano e, lido como produtividade anual, distorce o texto.
+    if biomass is not None and biomass.period == "anual":
+        lines.append(
+            f"Biomassa anual ({biomass.observation_year}): "
+            f"{_fmt_number(biomass.amount.value)} t de matéria seca"
+        )
+        if biomass.density_t_ha is not None:
+            lines.append(
+                f"Produtividade anual: {_fmt_number(biomass.density_t_ha)} "
+                "t/ha/ano de matéria seca"
+            )
+
+    monthly = sorted(
+        (
+            entry for entry in (biomass_monthly or [])
+            if entry.get("density_t_ha") is not None
+        ),
+        key=lambda entry: (int(entry["year"]), int(entry["month"])),
+    )
+    if monthly:
+        low = min(monthly, key=lambda entry: float(entry["density_t_ha"]))
+        high = max(monthly, key=lambda entry: float(entry["density_t_ha"]))
+        average = sum(float(entry["density_t_ha"]) for entry in monthly) / len(monthly)
+        lines.append(
+            "Variação mensal da produtividade: "
+            f"menor em {int(low['month']):02d}/{int(low['year'])} "
+            f"({_fmt_number(low['density_t_ha'])} t/ha/mês); "
+            f"maior em {int(high['month']):02d}/{int(high['year'])} "
+            f"({_fmt_number(high['density_t_ha'])} t/ha/mês); "
+            f"média dos meses disponíveis de {_fmt_number(average)} t/ha/mês."
+        )
+
+    history = {
+        int(year): float(value)
+        for year, value in (biomass_history_yearly_avg or {}).items()
+        if value is not None and math.isfinite(value)
+    }
+    if history:
+        years = sorted(history)
+        low_year = min(years, key=lambda year: history[year])
+        high_year = max(years, key=lambda year: history[year])
+        average = sum(history.values()) / len(history)
+        lines.append(
+            f"Histórico ({years[0]}-{years[-1]}): média de {_fmt_number(average)} "
+            f"t/ha/ano; maior em {high_year} ({_fmt_number(history[high_year])}); "
+            f"menor em {low_year} ({_fmt_number(history[low_year])})."
+        )
+
+    return "\n".join(lines)
+
+
+def generate_boletim_diagnostic(summary: str) -> Optional[str]:
     """
-    Gera o texto da seção "Diagnóstico do Pasto Legal" via LLM, interpretando os
-    dados já coletados da propriedade (não recalcula nada — só resume/interpreta).
+    Gera o texto da seção "Diagnóstico do Pasto Legal" via LLM a partir do
+    resumo montado por `_build_diagnostic_summary` (não recalcula nada — só
+    interpreta).
 
     Retorna None (a seção some do boletim) se não houver dado nenhum pra
     interpretar, ou se a chamada ao modelo falhar — o boletim nunca deixa de
     ser gerado por causa do diagnóstico.
     """
-    if pasture_stats is None:
+    if not summary or not summary.strip():
         return None
-
-    # Guarda dura: o diagnóstico SÓ pode interpretar biomassa anual. Um total
-    # mensal é apenas uma fração do ano e, lido como produtividade, gera
-    # diagnósticos distorcidos. Se chegar um valor mensal, ele nem entra no
-    # resumo enviado ao modelo.
-    diagnostic_stats = pasture_stats
-    if pasture_stats.biomass_stats is not None and pasture_stats.biomass_stats.period != "anual":
-        diagnostic_stats = pasture_stats.model_copy(update={"biomass_stats": None})
-
-    summary_parts = [str(diagnostic_stats)]
-    if soil_stats:
-        summary_parts.append(str(soil_stats))
-    summary = "\n\n".join(summary_parts)
 
     # Import local pelo mesmo motivo do agente acima.
     from domain.services.response_sanitizer import strip_leaked_reasoning
@@ -159,6 +219,7 @@ def generate_boletim_diagnostic(pasture_stats: Optional[PastureStats], soil_stat
     except Exception as exc:
         log_warning(f"generate_boletim_diagnostic: falha ao gerar diagnóstico: {exc}")
         return None
+
 
 
 def _resolve_pasture_area(

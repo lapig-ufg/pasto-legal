@@ -589,9 +589,20 @@ def test_boletim_diagnostic_agent_uses_only_annual_biomass():
     assert "Nunca relacione a biomassa com a idade da pastagem" in _INSTRUCTIONS
 
 
-def test_generate_boletim_diagnostic_strips_monthly_biomass(monkeypatch):
+def test_boletim_diagnostic_agent_forbids_jargon_and_lulc():
+    from domain.agents.boletim_diagnostic_agent import _INSTRUCTIONS
+
+    assert "matéria seca" in _INSTRUCTIONS
+    assert '"capim"' in _INSTRUCTIONS
+    assert '"safra"' in _INSTRUCTIONS
+    assert "produtividade primária bruta" in _INSTRUCTIONS
+    assert "Não mencione LULC" in _INSTRUCTIONS
+    assert "variação mensal" in _INSTRUCTIONS.lower()
+
+
+def test_diagnostic_summary_excludes_monthly_biomass(monkeypatch):
     from domain.agents import boletim_diagnostic_agent as agent_module
-    from domain.services.boletim_scripts import generate_boletim_diagnostic
+    from domain.services.boletim_scripts import _build_diagnostic_summary, generate_boletim_diagnostic
 
     captured = {}
 
@@ -610,12 +621,52 @@ def test_generate_boletim_diagnostic_strips_monthly_biomass(monkeypatch):
             amount=Value(value=10.0, unity="toneladas"),
         )
     )
+    summary = _build_diagnostic_summary(_build_sample_property(), stats)
 
-    result = generate_boletim_diagnostic(stats, None)
+    result = generate_boletim_diagnostic(summary)
 
     assert result == "diagnóstico"
     assert "mensal" not in captured["text"].lower()
-    assert "10.0 toneladas" not in captured["text"]
+    assert "10,00 t de matéria seca" not in captured["text"]
+
+
+def test_build_diagnostic_summary_uses_areas_dry_matter_and_history():
+    from domain.services.boletim_scripts import _build_diagnostic_summary
+
+    rural_property = _build_sample_property()
+    pasture_stats = PastureStats(
+        biomass_stats=BiomassStats(
+            observation_year=2025,
+            period="anual",
+            amount=Value(value=17563.57421875, unity="toneladas"),
+            pasture_area_ha=1006.27,
+            density_t_ha=17.45,
+        )
+    )
+
+    summary = _build_diagnostic_summary(
+        rural_property,
+        pasture_stats,
+        pasture_area_ha=1006.27,
+        biomass_monthly=[
+            {"year": 2025, "month": 8, "amount_t": 120.0, "pasture_area_ha": 1006.27, "density_t_ha": 0.12},
+            {"year": 2025, "month": 3, "amount_t": 18600.0, "pasture_area_ha": 1006.27, "density_t_ha": 18.5},
+        ],
+        biomass_history_yearly_avg={2000: 22.0, 2015: 15.4, 2025: 17.5},
+    )
+
+    assert "Área total: 23,47 ha" in summary
+    assert "Área de pastagem: 1.006,27 ha" in summary
+    assert "17.563,57 t de matéria seca" in summary
+    assert "menor em 08/2025" in summary
+    assert "maior em 03/2025" in summary
+    assert "Histórico (2000-2025)" in summary
+    assert "maior em 2000" in summary
+    assert "menor em 2015" in summary
+    assert "LULC" not in summary
+    assert "idade da pastagem" not in summary.lower()
+    assert "uso e cobertura" not in summary.lower()
+    assert "produtividade primária bruta" not in summary.lower()
 
 
 def test_generate_property_boletim_uses_annual_biomass_and_map(monkeypatch):
@@ -639,8 +690,8 @@ def test_generate_property_boletim_uses_annual_biomass_and_map(monkeypatch):
         calls["map_year"] = year
         return PILImage.new("RGB", (4, 4)), 2025
 
-    def fake_diagnostic(pasture_stats, soil_stats):
-        diagnostics["pasture_stats"] = pasture_stats
+    def fake_diagnostic(summary):
+        diagnostics["summary"] = summary
         return None
 
     monkeypatch.setattr(analysis_tools, "resolve_feature", lambda *a, **k: rural_property)
@@ -707,4 +758,5 @@ def test_generate_property_boletim_uses_annual_biomass_and_map(monkeypatch):
     assert story_kwargs["biomass_map_year"] == 2025
     assert story_kwargs["biomass_map_image_bytes"] is not None
     assert story_kwargs["biomass_monthly"] == [monthly_entry]
-    assert diagnostics["pasture_stats"].biomass_stats.period == "anual"
+    assert "435,00 t de matéria seca" in diagnostics["summary"]
+    assert "10,00 t de matéria seca" not in diagnostics["summary"]
