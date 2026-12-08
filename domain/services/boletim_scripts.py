@@ -117,7 +117,15 @@ def generate_boletim_diagnostic(pasture_stats: Optional[PastureStats], soil_stat
     if pasture_stats is None:
         return None
 
-    summary_parts = [str(pasture_stats)]
+    # Guarda dura: o diagnóstico SÓ pode interpretar biomassa anual. Um total
+    # mensal é apenas uma fração do ano e, lido como produtividade, gera
+    # diagnósticos distorcidos. Se chegar um valor mensal, ele nem entra no
+    # resumo enviado ao modelo.
+    diagnostic_stats = pasture_stats
+    if pasture_stats.biomass_stats is not None and pasture_stats.biomass_stats.period != "anual":
+        diagnostic_stats = pasture_stats.model_copy(update={"biomass_stats": None})
+
+    summary_parts = [str(diagnostic_stats)]
     if soil_stats:
         summary_parts.append(str(soil_stats))
     summary = "\n\n".join(summary_parts)
@@ -196,16 +204,16 @@ def _build_biomass_blocks(pasture_stats: Optional[PastureStats]) -> List[Flowabl
     biomass = pasture_stats.biomass_stats
     label = f"Estimativa de biomassa ({biomass.reference_period_label})"
 
-    return [
-        pdf.placeholder_note(
-            "A biomassa mensal usa o último mês completo disponível; quando não há "
-            "dado mensal, é usado o total anual."
-        ),
-        pdf.key_value_table([
-            ("Ano de referência", str(biomass.observation_year)),
-            (label, f"{biomass.amount.value:.1f} {biomass.amount.unity}"),
-        ]),
+    rows: List[Tuple[str, str]] = [
+        ("Ano de referência", str(biomass.observation_year)),
+        (label, f"{biomass.amount.value:.1f} {biomass.amount.unity}"),
     ]
+    if biomass.pasture_area_ha is not None:
+        rows.append(("Área de pastagem considerada", f"{biomass.pasture_area_ha:.2f} ha"))
+    if biomass.density_t_ha is not None:
+        rows.append(("Produtividade média", f"{biomass.density_t_ha:.2f} {biomass.density_label}"))
+
+    return [pdf.key_value_table(rows)]
 
 
 def _build_soil_blocks(
@@ -314,6 +322,7 @@ def build_boletim_story(
     pasture_map_image_bytes: bytes,
     pasture_area_ha: Optional[float] = None,
     biomass_map_image_bytes: Optional[bytes] = None,
+    biomass_map_year: Optional[int] = None,
     soil_map_image_bytes: Optional[bytes] = None,
     soil_stats: Optional[SoilStats] = None,
     diagnostic_text: Optional[str] = None,
@@ -347,8 +356,27 @@ def build_boletim_story(
     if municipio_uf:
         subtitle = f"{municipio_uf} · {subtitle}"
 
+    annual_biomass = latest_pasture_stats.biomass_stats if latest_pasture_stats else None
+    if annual_biomass is not None:
+        biomass_note = (
+            "A biomassa do boletim é o total anual do Global Pasture Watch (GPW), "
+            f"referente ao ano de {annual_biomass.observation_year}. O ano corrente ainda "
+            "não tem série anual completa."
+        )
+    else:
+        biomass_note = (
+            "A biomassa do boletim é o total anual do Global Pasture Watch (GPW) do último "
+            "ano completo disponível; o ano corrente ainda não tem série anual completa."
+        )
+
     story: List[Flowable] = [
         pdf.masthead(farm_name, subtitle),
+        pdf.spacer(4),
+        pdf.warning_box(
+            f"{biomass_note} A idade e o uso do solo (LULC) refletem o ano mais recente "
+            "disponível no MapBiomas, podendo estar até um ano defasados."
+        ),
+        pdf.spacer(4),
     ]
 
     # Diagnóstico do Pasto Legal — a visão geral da propriedade NÃO vive aqui:
@@ -379,9 +407,12 @@ def build_boletim_story(
     story.append(pdf.spacer(4))
 
     if biomass_map_image_bytes:
+        biomass_caption = "Mapa de biomassa anual"
+        if biomass_map_year is not None:
+            biomass_caption = f"Mapa de biomassa anual ({biomass_map_year})"
         story.append(pdf.section_header(
             "3. Análise de Biomassa",
-            pdf.single_image(biomass_map_image_bytes, caption="Mapa de biomassa", image_height_mm=90),
+            pdf.single_image(biomass_map_image_bytes, caption=biomass_caption, image_height_mm=90),
         ))
         story.append(pdf.spacer(3))
     else:
@@ -438,8 +469,9 @@ def build_boletim_chat_summary(rural_property: Feature, pasture_stats: PastureSt
     biomass_text = ""
     if pasture_stats.biomass_stats:
         biomass = pasture_stats.biomass_stats
+        period_label = "anual" if biomass.period == "anual" else "mensal"
         biomass_text = (
-            f" A estimativa de biomassa do {biomass.reference_period_label} é de "
+            f" A biomassa {period_label} do {biomass.reference_period_label} é de "
             f"*{biomass.amount.value:.1f} {biomass.amount.unity}*."
         )
 

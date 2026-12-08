@@ -1014,8 +1014,15 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
         feature_key = _cache_key_for(selected_property)
         roi = ee.Geometry.MultiPolygon(coords)
 
-        biomass_stats = get_biomass(
-            roi, today.month, today.year, feature_key=feature_key
+        # O boletim usa SOMENTE biomassa anual (Global Pasture Watch): um total
+        # mensal é só uma fração do ano e, lido como produtividade, distorce o
+        # diagnóstico. `period="anual"` resolve o último ano completo (nunca o
+        # ano corrente) e nunca cai para o valor mensal.
+        biomass_stats = _safe_fetch_image(
+            "estatísticas de biomassa anual",
+            lambda: get_biomass(
+                roi, year=today.year, feature_key=feature_key, period="anual"
+            ),
         )
         age_analysis = _safe_fetch_image(
             "idade da pastagem",
@@ -1042,15 +1049,17 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
         pasture_map_image = pasture_result.image
 
         def _fetch_biomass_image():
-            result = retrieve_t2g_biomass_image(
-                coords, today.month, today.year, feature_key=feature_key
+            # Mesmo ano da estatística anual, para mapa e números nunca
+            # divergirem. Sem estatística, tenta o último ano completo.
+            year = biomass_stats.observation_year if biomass_stats else today.year
+            return get_gpw_biomass_image_annual(
+                coords, year=year, feature_key=feature_key
             )
-            if result is not None:
-                biomass_img, _target_year, _target_month = result
-                return biomass_img
-            return retrieve_gpw_biomass_image(coords, feature_key=feature_key)[0]
 
-        biomass_map_image = _safe_fetch_image("mapa de biomassa", _fetch_biomass_image)
+        biomass_map_result = _safe_fetch_image("mapa de biomassa anual", _fetch_biomass_image)
+        biomass_map_image = biomass_map_result[0] if biomass_map_result else None
+        biomass_map_year = biomass_map_result[1] if biomass_map_result else None
+
         soil_map_image = _safe_fetch_image(
             "mapa de textura do solo",
             lambda: retrieve_feature_soil_texture_image(coords, feature_key=feature_key),
@@ -1082,6 +1091,7 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
             pasture_map_image_bytes=_pil_to_png_bytes(pasture_map_image),
             pasture_area_ha=pasture_result.area_pasto_ha,
             biomass_map_image_bytes=_pil_to_png_bytes(biomass_map_image) if biomass_map_image else None,
+            biomass_map_year=biomass_map_year,
             soil_map_image_bytes=_pil_to_png_bytes(soil_map_image) if soil_map_image else None,
             soil_stats=soil_stats,
             diagnostic_text=diagnostic_text,

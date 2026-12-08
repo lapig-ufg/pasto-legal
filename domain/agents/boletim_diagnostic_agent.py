@@ -21,6 +21,16 @@ prática pro manejo da propriedade (ex.: proporção da área com pastagem de lo
 duração, se a produtividade de biomassa está alta ou baixa pro contexto, riscos e
 oportunidades).
 
+Sobre a biomassa: use SOMENTE a biomassa ANUAL (período "anual" — total do ano
+inteiro). Nunca interprete um valor de biomassa mensal como produtividade: um mês
+é apenas uma fração do ano e um número mensal baixo não significa pastagem pouco
+produtiva. Se o resumo trouxer apenas biomassa mensal, ignore esse valor e
+construa a análise com os demais dados.
+
+Nunca relacione a biomassa com a idade da pastagem. São informações independentes:
+a produtividade de biomassa não decorre do tempo desde a conversão para pastagem,
+e as duas não devem ser apresentadas como causa e efeito.
+
 Sobre a idade da pastagem: o dado representa há quanto tempo a área é pastagem
 (tempo desde a conversão para pastagem) — é histórico de uso da terra, NÃO a
 idade do capim ou da pastagem atual. Faixas altas não significam pastagem
