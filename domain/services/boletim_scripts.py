@@ -221,6 +221,39 @@ def generate_boletim_diagnostic(summary: str) -> Optional[str]:
         return None
 
 
+def _build_soil_diagnostic_summary(soil_stats: SoilStats) -> str:
+    lines = [
+        f"Ano de referência: {soil_stats.observation_year}",
+        "Distribuição das classes texturais do solo (0-30 cm):",
+    ]
+    for item in soil_stats.data:
+        lines.append(f"- {item.soil_class}: {_fmt_number(item.amount.value)} {item.amount.unity}")
+    return "\n".join(lines)
+
+
+def generate_soil_diagnostic(soil_stats: Optional[SoilStats]) -> Optional[str]:
+    """Parágrafo curto de solo para a seção "Tipos de Solo" (independente do
+    diagnóstico principal). Retorna None se não houver dado ou se a LLM falhar."""
+    if not soil_stats or not soil_stats.data:
+        return None
+
+    summary = _build_soil_diagnostic_summary(soil_stats)
+
+    from domain.services.response_sanitizer import strip_leaked_reasoning
+
+    try:
+        from semente.backends.base import AgentInput
+
+        from domain.agents.soil_diagnostic_agent import soil_diagnostic_agent
+
+        turn = soil_diagnostic_agent.run(AgentInput(text=summary))
+        content = turn.content if turn else None
+        content = strip_leaked_reasoning(content) if isinstance(content, str) else content
+        return content.strip() if isinstance(content, str) and content.strip() else None
+    except Exception as exc:
+        log_warning(f"generate_soil_diagnostic: falha ao gerar parágrafo de solo: {exc}")
+        return None
+
 
 def _resolve_pasture_area(
     pasture_stats: Optional[PastureStats], pasture_area_ha: Optional[float] = None
@@ -389,12 +422,19 @@ def _build_biomass_explanation_blocks() -> List[Flowable]:
 
 
 def _build_soil_blocks(
-    soil_stats: Optional[SoilStats], soil_map_image_bytes: Optional[bytes]
+    soil_stats: Optional[SoilStats],
+    soil_map_image_bytes: Optional[bytes],
+    soil_diagnostic_text: Optional[str] = None,
 ) -> List[Flowable]:
     blocks: List[Flowable] = []
 
     if soil_map_image_bytes:
         blocks.append(pdf.single_image(soil_map_image_bytes, caption="Textura do solo", image_height_mm=90))
+        blocks.append(pdf.spacer(2))
+
+    # O breve diagnóstico de solo vem logo após o mapa, antes da tabela.
+    if soil_diagnostic_text:
+        blocks.append(pdf.body_text(soil_diagnostic_text))
         blocks.append(pdf.spacer(2))
 
     if soil_stats and soil_stats.data:
@@ -522,6 +562,7 @@ def build_boletim_story(
     biomass_monthly: Optional[List[dict]] = None,
     soil_map_image_bytes: Optional[bytes] = None,
     soil_stats: Optional[SoilStats] = None,
+    soil_diagnostic_text: Optional[str] = None,
     diagnostic_text: Optional[str] = None,
     biomass_history_image_bytes: Optional[bytes] = None,
     biomass_history_start_year: Optional[int] = None,
@@ -625,7 +666,7 @@ def build_boletim_story(
 
     if soil_map_image_bytes or soil_stats:
         story.append(pdf.spacer(4))
-        soil_blocks = _build_soil_blocks(soil_stats, soil_map_image_bytes)
+        soil_blocks = _build_soil_blocks(soil_stats, soil_map_image_bytes, soil_diagnostic_text)
         story.append(pdf.section_header("4. Tipos de Solo", soil_blocks[0]))
         story.extend(soil_blocks[1:])
 

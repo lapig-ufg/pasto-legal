@@ -1143,13 +1143,16 @@ def retrieve_t2g_biomass_video(
 def retrieve_feature_soil_texture_image(
     coords: List[List[List[List[float]]]],
     feature_key: Optional[str] = None,
+    pasture_only: bool = False,
 ) -> PIL.Image.Image:
     """
     Generates a satellite image with the soil texture layer (0-30cm, MapBiomas
     Collection 3) overlaid, with a discrete legend of the texture classes.
 
     The class raster is cached as zarr and rendered locally over the cached
-    satellite base.
+    satellite base. When ``pasture_only`` is true, pixels outside the mapped
+    pasture are hidden (base imagery only) so the map speaks directly to
+    pasture management.
     """
     try:
         class_colors = {
@@ -1196,6 +1199,19 @@ def retrieve_feature_soil_texture_image(
         )
 
         values = np.nan_to_num(values, nan=0).astype(int)
+
+        if pasture_only:
+            try:
+                pasture = _get_pasture_mask_array(roi, feature_key, grid)
+                values = np.where(pasture == 1, values, 0)
+            except Exception as error:
+                # Sem máscara de pastagem, mantém o mapa completo em vez de
+                # derrubar a seção inteira.
+                log_warning(
+                    f"retrieve_feature_soil_texture_image: máscara de pastagem "
+                    f"indisponível, usando o mapa completo: {error}"
+                )
+
         base_rgb = raster_layers.get_base_raster(
             roi=roi, feature_key=feature_key, grid=grid
         )

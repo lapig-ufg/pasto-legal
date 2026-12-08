@@ -47,6 +47,7 @@ from domain.services.boletim_scripts import (
     build_boletim_chat_summary,
     build_boletim_story,
     generate_boletim_diagnostic,
+    generate_soil_diagnostic,
 )
 from domain.services.pdf_scripts import render_document
 from domain.schemas.property_stats import (
@@ -1135,10 +1136,13 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
 
         soil_map_image = _safe_fetch_image(
             "mapa de textura do solo",
-            lambda: retrieve_feature_soil_texture_image(coords, feature_key=feature_key),
+            lambda: retrieve_feature_soil_texture_image(
+                coords, feature_key=feature_key, pasture_only=True
+            ),
         )
 
         soil_stats = _safe_fetch_image("estatísticas de solo", lambda: get_soil_texture_stats(roi=roi))
+        soil_diagnostic_text = generate_soil_diagnostic(soil_stats)
         topographic_stats = _safe_fetch_image("dados topográficos", lambda: query_topographic_stats(coords=coords))
 
         biomass_history = _safe_fetch_image("histórico de biomassa", lambda: estimate_pasture_biomass_history(roi=roi, car_code=_cache_key_for(selected_property)))
@@ -1173,6 +1177,7 @@ def generate_property_boletim(run_context: RunContext, feature_id: str) -> ToolR
             biomass_monthly=biomass_monthly,
             soil_map_image_bytes=_pil_to_png_bytes(soil_map_image) if soil_map_image else None,
             soil_stats=soil_stats,
+            soil_diagnostic_text=soil_diagnostic_text,
             diagnostic_text=diagnostic_text,
             biomass_history_image_bytes=biomass_history_image_bytes,
             biomass_history_start_year=biomass_history_start_year,

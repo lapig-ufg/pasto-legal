@@ -271,6 +271,44 @@ def test_build_boletim_story_renders_soil_table_with_percentage():
     assert "25%" in text  # 5 / (15 + 5)
 
 
+def test_build_boletim_story_places_soil_paragraph_after_map_before_table():
+    rural_property = _build_sample_property()
+    stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
+    soil_stats = SoilStats(
+        observation_year=2026,
+        data=[SoilData(soil_class="Argila", amount=Value(value=15.0, unity="hectares"))],
+    )
+
+    story = _build_full_story(
+        rural_property,
+        stats,
+        soil_stats=soil_stats,
+        soil_diagnostic_text="O solo é predominantemente argiloso e retém bem a água.",
+    )
+    pdf_bytes = render_document(story)
+
+    reader = PdfReader(BytesIO(pdf_bytes))
+    text = "".join(page.extract_text() for page in reader.pages)
+
+    assert "O solo é predominantemente argiloso e retém bem a água." in text
+    assert text.index("O solo é predominantemente argiloso") > text.index("Textura do solo")
+    assert text.index("O solo é predominantemente argiloso") < text.index("Classe Textural")
+
+
+def test_soil_diagnostic_summary_uses_pt_br_numbers():
+    from domain.services.boletim_scripts import _build_soil_diagnostic_summary
+
+    soil_stats = SoilStats(
+        observation_year=2026,
+        data=[SoilData(soil_class="Argila", amount=Value(value=1500.5, unity="hectares"))],
+    )
+
+    summary = _build_soil_diagnostic_summary(soil_stats)
+
+    assert "Ano de referência: 2026" in summary
+    assert "Argila: 1.500,50 hectares" in summary
+
+
 def test_build_boletim_story_includes_new_sections_with_placeholders_when_absent():
     rural_property = _build_sample_property()
     stats = build_placeholder_property_stats(rural_property.get_metadata("car_code"))
